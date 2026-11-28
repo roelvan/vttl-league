@@ -68,8 +68,11 @@ async fn main() -> anyhow::Result<()> {
     }
 
     // The client is a single-page app: unknown paths get index.html.
+    // A build file that is not there (the name of an older build) is a 404, never the page:
+    // a browser would keep the page as that script for a year.
     let static_files = ServeDir::new(&web_dir).fallback(ServeFile::new(web_dir.join("index.html")));
     let router = api::router(app)
+        .nest_service("/assets", ServeDir::new(web_dir.join("assets")))
         .fallback_service(static_files)
         .layer(middleware::from_fn(cache_headers))
         .layer(CompressionLayer::new().br(true).gzip(true));
@@ -82,8 +85,9 @@ async fn main() -> anyhow::Result<()> {
 /// Hashed build files never change, so the browser may keep them for a year.
 /// Everything else (index.html, the service worker, the API) must be checked each time.
 async fn cache_headers(req: Request, next: Next) -> Response {
-    let immutable = req.uri().path().starts_with("/assets/");
+    let hashed = req.uri().path().starts_with("/assets/");
     let mut res = next.run(req).await;
+    let immutable = hashed && res.status().is_success();
     // Marks answers from this server. The service worker uses it to tell our pages from a
     // captive-portal login page that the hall WiFi sends instead.
     res.headers_mut().insert("x-vl-app", HeaderValue::from_static("1"));
