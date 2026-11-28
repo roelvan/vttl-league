@@ -333,11 +333,25 @@ const lacksResult = (s: Sheet) =>
   ![...s.home.players, ...s.away.players].some((p) => p?.name) || !s.results.some((g) => g?.some((x) => !isEmptySet(x)));
 
 /**
+ * VTTL has another team score than the record on this device: its games changed at VTTL while
+ * this page was closed, so the "vttl" message of the server did not come here. A stored record
+ * of an own home match is the live truth and VTTL follows it: that one is never behind.
+ */
+function behindVttl(row: MatchRow, e: Entry) {
+  if (row.isHome && !e.draft) return false;
+  const m = /^\s*(\d+)\s*-\s*(\d+)/.exec(row.score);
+  if (!m) return false;
+  const mine = teamScore(e.view);
+  return mine.home !== Number(m[1]) || mine.away !== Number(m[2]);
+}
+
+/**
  * Brings the played matches of a day onto this device in the background, three at a time, so
  * the club night shows the players and a click on a match shows it complete at once. A match
- * that is here with its players and results is left alone: the server sends its changes. A
- * record without them (an old draft, or a stored record that was never filled) gets the VTTL
- * data. A match without a result has nothing to load.
+ * that is here with its players and results, and with the team score of VTTL, is left alone:
+ * the server sends its changes. A record without them (an old draft, or a stored record that
+ * was never filled) or with another team score gets the VTTL data. A match without a result
+ * has nothing to load.
  */
 export async function preloadDay(rows: MatchRow[], season: number) {
   const c = ctx();
@@ -345,7 +359,7 @@ export async function preloadDay(rows: MatchRow[], season: number) {
   const todo = rows.filter((row) => {
     if (row.isBye || !hasResult(row)) return false;
     const e = entries[row.matchId];
-    return !e || lacksResult(e.view);
+    return !e || lacksResult(e.view) || behindVttl(row, e);
   });
   const next = async (): Promise<void> => {
     const row = todo.shift();
