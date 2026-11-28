@@ -289,7 +289,8 @@ export async function loadDay(day: string, c: Ctx = ctx()) {
 
 /** A record that was made while the connection was away: get the days on screen again. */
 function reloadDays(c: Ctx) {
-  for (const day of shownDays.get(c.key) ?? []) loadDay(day, c).catch(() => {});
+  // Snapshot first: `loadDay` deletes and re-adds `day` in `shownDays`, so iterating the live Set loops forever.
+  for (const day of [...(shownDays.get(c.key) ?? [])]) loadDay(day, c).catch(() => {});
 }
 
 const fetching = new Set<string>();
