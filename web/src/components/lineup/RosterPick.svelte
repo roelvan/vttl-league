@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import Loading from '../Loading.svelte';
   // Pick the players of one team from the strength list. Picked players get their slot in
   // ranking order (strength-list index), as on the VTTL sheet. Players with the same index may
@@ -23,11 +24,13 @@
   $effect(() => {
     const club = team.clubId;
     const cat = sheet.playerCategory;
-    list = cachedMembers(club, cat);
-    loadMembers(club, cat).then(
-      (m) => (list = m),
-      (e) => !list && (error = e.message),
-    );
+    untrack(() => {
+      list = cachedMembers(club, cat);
+      loadMembers(club, cat).then(
+        (m) => (list = m),
+        (e) => !list && (error = e.message),
+      );
+    });
   });
 
   const memberName = (m: Member) => `${m.lastName.toUpperCase()} ${titleCase(m.firstName)}`;

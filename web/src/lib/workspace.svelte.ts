@@ -226,7 +226,7 @@ export function change(id: string, ops: Op[], source: 'user' | 'vttl' = 'user', 
   if (last && last.seq === null) last.ops.push(...ops);
   else e.pending.push({ client: null, seq: null, ops: [...ops] });
   persist();
-  scheduleFlush(100);
+  if (!c.pub && !e.draft) scheduleFlush(100);
   if (source !== 'user') return;
 
   const after = teamScore(e.view);
@@ -544,16 +544,19 @@ export const onServerEvent = (l: Listener) => (listeners.add(l), () => listeners
 let socket: WebSocket | null = null;
 let socketPath = '';
 let retry = 0;
+let retryTimer: ReturnType<typeof setTimeout> | undefined;
 /** How many times the connection of this path opened: a later open is a reconnect. */
 let opens = 0;
 
 /** Opens the live connection: the club's own, or the public one for a spectator. Safe to call again. */
 export function connect() {
+  clearTimeout(retryTimer);
+  retryTimer = undefined;
   // The messages of this connection are for the club it was opened for.
   const c = ctx();
   const pub = c.pub;
   const path = pub ? `/api/public/ws?club=${encodeURIComponent(pub)}` : session.me?.account.club ? '/api/ws' : '';
-  if (socket && socketPath === path) return;
+  if (socket && socketPath === path && socket.readyState < WebSocket.CLOSING) return;
   if (socket) {
     const old = socket;
     socket = null;
@@ -623,16 +626,25 @@ export function connect() {
     socket = null;
     ws.live = false;
     retry = Math.min(retry ? retry * 2 : 1000, 15000);
-    setTimeout(connect, retry);
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(connect, retry);
   };
 }
 
 addEventListener('online', () => {
   scheduleFlush(0);
-  if (!socket) connect();
+  if (!socket || socket.readyState >= WebSocket.CLOSING) {
+    retry = 0;
+    connect();
+  }
 });
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') scheduleFlush(0);
+  if (document.visibilityState !== 'visible') return;
+  scheduleFlush(0);
+  if (!socket || socket.readyState >= WebSocket.CLOSING) {
+    retry = 0;
+    connect();
+  }
 });
 
 
@@ -649,8 +661,32 @@ function vttlOnTop(id: string, e: Entry, c: Ctx) {
   if (c.pub && !e.draft && e.pending.length) importFromVttl(id, c).catch(() => {});
 }
 
+const importing = new Map<string, Promise<void>>();
+const importAgain = new Set<string>();
+
 /** Brings new or changed VTTL data into one sheet (see sheet/vttl.ts). */
-export async function importFromVttl(id: string, c: Ctx = ctx()) {
+export function importFromVttl(id: string, c: Ctx = ctx()): Promise<void> {
+  const key = `${c.key}|${id}`;
+  const active = importing.get(key);
+  if (active) {
+    importAgain.add(key);
+    return active;
+  }
+  let failed = false;
+  const run = doImportFromVttl(id, c)
+    .catch((err) => {
+      failed = true;
+      throw err;
+    })
+    .finally(() => {
+      importing.delete(key);
+      if (importAgain.delete(key) && !failed) importFromVttl(id, c).catch(() => {});
+    });
+  importing.set(key, run);
+  return run;
+}
+
+async function doImportFromVttl(id: string, c: Ctx) {
   const e = ws.stores[c.key]?.[id];
   if (!e || !e.view.isOfficial) return;
   const s = e.view;
@@ -669,11 +705,21 @@ export async function importFromVttl(id: string, c: Ctx = ctx()) {
   const now = ws.stores[c.key]?.[id];
   if (!now) return;
   // A spectator sends nothing: the VTTL data stays on top of the club's record, on this device
-  // only. It is made again from the record as the server has it now, so an old VTTL value
-  // never hides a newer change of the club.
-  if (pub && !now.draft && now.pending.length) {
-    now.pending = [];
+  // only. Compute against `base` (as the server has it now) so an old VTTL value never hides
+  // a newer change of the club, and only update reactive state when the overlay actually changes.
+  if (pub && !now.draft) {
+    const base = $state.snapshot(now.base) as Sheet;
+    if (olderThanUpload(base, m)) return;
+    const ops = importOps(base, sys, m, {
+      member: (club, n) => memberIn(club, base.playerCategory, n) ?? memberIn(club, def, n),
+      clubName,
+    });
+    const prev = $state.snapshot(now.pending).flatMap((b) => b.ops);
+    if (JSON.stringify(ops) === JSON.stringify(prev)) return;
+    now.pending = ops.length ? [{ client: null, seq: null, ops }] : [];
     recompute(now);
+    persist();
+    return;
   }
   const cur = now.view;
   // Data from before the last upload: the read-back of that upload is newer.

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import Loading from '../components/Loading.svelte';
   import RosterPick from '../components/lineup/RosterPick.svelte';
   import Icon from '../components/Icon.svelte';
@@ -51,8 +52,11 @@
   $effect(() => {
     if (!sheet) return;
     const club = sheet.home.clubId;
-    homeList = cachedMembers(club, sheet.playerCategory);
-    loadMembers(club, sheet.playerCategory).then((m) => (homeList = m), () => {});
+    const cat = sheet.playerCategory;
+    untrack(() => {
+      homeList = cachedMembers(club, cat);
+      loadMembers(club, cat).then((m) => (homeList = m), () => {});
+    });
   });
   const people = $derived([...(homeList ?? [])].sort((a, b) => a.lastName.localeCompare(b.lastName) || a.firstName.localeCompare(b.firstName)));
   function setPerson(field: 'chiefReferee' | 'roomCommissioner', cn: string) {

@@ -28,7 +28,7 @@
   import { validateSheet } from '../lib/validation';
   import { shortDate, playDayIso } from '../lib/format';
   import type { PrintJob } from '../lib/sheet/print';
-  import { tick, untrack } from 'svelte';
+  import { onDestroy, tick, untrack } from 'svelte';
 
   // Reference data of the own club in the background; the cached copies are used meanwhile.
   if (session.me) {
@@ -37,9 +37,9 @@
     loadMatches().catch(() => {});
     scheduleFlush(0);
   }
-  onServerEvent((msg) => {
+  onDestroy(onServerEvent((msg) => {
     if (msg.type === 'board') onBoardMessage(msg as never);
-  });
+  }));
 
   // ---------------------------------------------------------------- route
   // "/c/{club}/…" = the pages of a club: one URL for everyone, no login needed. A path without
@@ -79,12 +79,15 @@
 
   // Public: the club's match list without login. The live connection and boards follow the club.
   $effect(() => {
-    if (pub) loadPublicMatches(pub).catch((e) => (ws.message = `Laden mislukt: ${e.message}`));
+    const c = pub;
+    if (c) untrack(() => loadPublicMatches(c)).catch((e) => (ws.message = `Laden mislukt: ${e.message}`));
   });
   $effect(() => {
-    void pub;
-    connect();
-    loadDevices().catch(() => {});
+    void [pub, ownClub];
+    untrack(() => {
+      connect();
+      loadDevices().catch(() => {});
+    });
   });
 
   const list = $derived(pub ? data.publicMatches[pub] : data.matches);
@@ -100,8 +103,12 @@
   $effect(() => {
     const id = m.id;
     if (!id) return;
-    setCurrent(id);
-    if (row && list) ensureMatch(row, list.season).catch((e) => (ws.message = `Laden mislukt: ${e.message}`));
+    const r = row;
+    const season = list?.season;
+    untrack(() => {
+      setCurrent(id);
+      if (r && season != null) ensureMatch(r, season).catch((e) => (ws.message = `Laden mislukt: ${e.message}`));
+    });
   });
 
   // The played matches of the day shown come onto the device in the background.
