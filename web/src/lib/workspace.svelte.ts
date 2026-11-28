@@ -261,7 +261,10 @@ export function addStored(stored: StoredSheet, c: Ctx = ctx()) {
   const entries = bucket(c);
   const e = entries[stored.id];
   if (!e) entries[stored.id] = { base: stored.doc, rev: stored.rev, view: structuredClone(stored.doc), pending: [], needsCreate: false };
-  else if (stored.rev > e.rev || e.draft || e.needsCreate) adopt(e, stored);
+  else if (stored.rev > e.rev || e.draft || e.needsCreate) {
+    adopt(e, stored);
+    vttlOnTop(stored.id, e, c);
+  }
   persist();
 }
 
@@ -507,6 +510,7 @@ export async function refresh(id: string, c: Ctx = ctx()) {
     // record here is newer than this answer.
     if (s.rev < e.rev && !e.draft && !e.needsCreate) return;
     adopt(e, s);
+    vttlOnTop(id, e, c);
     persist();
   } catch (err) {
     if (err instanceof ApiError && err.status === 404) {
@@ -594,6 +598,7 @@ export function connect() {
           e.base = applyOps($state.snapshot(e.base) as Sheet, msg.ops);
           e.rev = msg.rev;
           recompute(e);
+          vttlOnTop(msg.id, e, c);
           persist();
         } else if (msg.rev > e.rev) refresh(msg.id, c).catch(() => {});
       }
@@ -636,14 +641,24 @@ document.addEventListener('visibilitychange', () => {
 const memberIn = (club: string, category: number, id: number): Member | undefined =>
   data.members[memberKey(club, category)]?.find((m) => m.uniqueIndex === id);
 
+/**
+ * The stored record that a spectator has VTTL data on top of changed at the server: that data
+ * is made again from the new record.
+ */
+function vttlOnTop(id: string, e: Entry, c: Ctx) {
+  if (c.pub && !e.draft && e.pending.length) importFromVttl(id, c).catch(() => {});
+}
+
 /** Brings new or changed VTTL data into one sheet (see sheet/vttl.ts). */
 export async function importFromVttl(id: string, c: Ctx = ctx()) {
   const e = ws.stores[c.key]?.[id];
   if (!e || !e.view.isOfficial) return;
   const s = e.view;
   const pub = c.pub;
-  // A spectator takes the club's stored record as it is; only a draft is filled from VTTL.
-  if (pub && !e.draft) return;
+  // A spectator takes the stored record of a home match of the club as it is: that record is
+  // the live truth. The stored record of an away match gets the VTTL data as a draft does. No
+  // browser of a member has to be open to bring them in.
+  if (pub && !e.draft && normClub(s.home.clubId) === normClub(pub)) return;
   const m = pub ? await api.publicMatch(pub, s.matchId) : await api.match(s.matchId, s.season || undefined);
   const sys = getSystem(s.matchSystemId);
   const def = defaultCategory();
@@ -651,9 +666,18 @@ export async function importFromVttl(id: string, c: Ctx = ctx()) {
   if (!pub) await Promise.allSettled(
     [s.home.clubId, s.away.clubId].filter((c) => c && !isByeClub(c)).flatMap((c) => [loadMembers(c, s.playerCategory), loadMembers(c, def)]),
   );
-  const cur = ws.stores[c.key]?.[id]?.view;
+  const now = ws.stores[c.key]?.[id];
+  if (!now) return;
+  // A spectator sends nothing: the VTTL data stays on top of the club's record, on this device
+  // only. It is made again from the record as the server has it now, so an old VTTL value
+  // never hides a newer change of the club.
+  if (pub && !now.draft && now.pending.length) {
+    now.pending = [];
+    recompute(now);
+  }
+  const cur = now.view;
   // Data from before the last upload: the read-back of that upload is newer.
-  if (!cur || olderThanUpload(cur, m)) return;
+  if (olderThanUpload(cur, m)) return;
   const ops = importOps(cur, sys, m, {
     member: (club, n) => memberIn(club, cur.playerCategory, n) ?? memberIn(club, def, n),
     clubName,
