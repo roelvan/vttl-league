@@ -370,7 +370,7 @@ button.rank:hover { color: var(--fg); border-color: var(--faint); }
 
 /* ------------------------------------------------------------------ player widget */
 .pp {
-  position: fixed; inset: auto; margin: 0; width: min(300px, calc(100vw - 16px)); max-height: calc(100dvh - 16px); overflow: auto;
+  position: fixed; inset: auto; margin: 0; width: min(340px, calc(100vw - 16px)); max-height: calc(100dvh - 16px); overflow: auto;
   padding: 14px; background: var(--surface); color: var(--fg); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow);
   font-size: 14px;
 }
@@ -385,8 +385,10 @@ button.rank:hover { color: var(--fg); border-color: var(--faint); }
 .pp-stats dd { margin: 6px 0 0; font: 700 20px/1 var(--font); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 .pp .sep { color: var(--muted); font-weight: 600; padding: 0 1px; }
 .pp ul { list-style: none; margin: -4px 0 0; padding: 0; }
-.pp-ranks { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 6px; }
-.pp-ranks li { display: flex; justify-content: space-between; gap: 8px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 7px; font-variant-numeric: tabular-nums; }
+/* One row per letter of the ranking. Four columns: the steps 0, 2, 4 and 6 of a letter. */
+.pp-ranks { display: grid; gap: 6px; margin-top: -4px; }
+.pp-ranks ul { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 0; }
+.pp-ranks li { display: flex; justify-content: space-between; gap: 6px; padding: 5px 7px; border: 1px solid var(--line); border-radius: 7px; font-variant-numeric: tabular-nums; }
 .pp .rk { color: var(--muted); font-weight: 600; }
 .pp-ranks .wl { font-weight: 700; }
 .pp-last li { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); }
@@ -530,8 +532,8 @@ button.rank:hover { color: var(--fg); border-color: var(--faint); }
 .team-info:hover { color: var(--fg); }
 /* The standings table: a circle. */
 .rank-tag.place.round { display: inline-grid; min-width: 26px; width: 26px; padding: 0; border-radius: 50%; font-size: 12px; }
-/* Wider than the player widget: "313/170" must fit in a tile, else the widget gets a scrollbar. */
-.tp { width: min(340px, calc(100vw - 16px)); overflow-x: hidden; }
+/* "313/170" must fit in a tile, else the widget gets a scrollbar. */
+.tp { overflow-x: hidden; }
 .tp .pp-stats div { min-width: 0; }
 .tp .pp-stats dd { font-size: 17px; white-space: nowrap; }
 .tp .pp-stats abbr { text-decoration: none; }

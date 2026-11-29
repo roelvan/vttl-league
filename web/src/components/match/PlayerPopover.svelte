@@ -93,6 +93,21 @@
     };
   });
 
+  /** The results by ranking, one row per letter: B, C, D, E, then the rest ("NG", no ranking). */
+  const rankRows = $derived.by(() => {
+    const rows = new Map<string, NonNullable<typeof info>['byRank']>();
+    const sorted = [...(info?.byRank ?? [])].sort(
+      (a, b) => Number(!a.ranking) - Number(!b.ranking) || a.ranking.localeCompare(b.ranking, undefined, { numeric: true }),
+    );
+    for (const r of sorted) {
+      const key = r.ranking.charAt(0);
+      rows.set(key, [...(rows.get(key) ?? []), r]);
+    }
+    return [...rows.values()];
+  });
+  /** B to E have the steps 0, 2, 4 and 6: each step has its column, so the rows line up. */
+  const rankColumn = (ranking: string) => (/^[B-E][0246]$/.test(ranking) ? Number(ranking[1]) / 2 + 1 : undefined);
+
   const opponent = (r: { firstName: string; lastName: string }) => `${titleCase(r.firstName)} ${titleCase(r.lastName)}`.trim();
 
   /** "3 u geleden": how old the VTTL data is. */
@@ -124,11 +139,15 @@
 
       {#if games}
         <h3>Tegen klassement</h3>
-        <ul class="pp-ranks">
-          {#each info.byRank as r (r.ranking)}
-            <li><span class="rk">{r.ranking || '–'}</span><span class="wl">{r.wins}<span class="sep">/</span>{r.losses}</span></li>
+        <div class="pp-ranks">
+          {#each rankRows as row (row[0].ranking)}
+            <ul>
+              {#each row as r (r.ranking)}
+                <li style:grid-column={rankColumn(r.ranking)}><span class="rk">{r.ranking || '–'}</span><span class="wl">{r.wins}<span class="sep">/</span>{r.losses}</span></li>
+              {/each}
+            </ul>
           {/each}
-        </ul>
+        </div>
 
         <h3>Laatste {info.last.length === 1 ? 'wedstrijd' : `${info.last.length} wedstrijden`}</h3>
         <ul class="pp-last">
