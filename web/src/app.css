@@ -391,6 +391,9 @@ button.rank:hover { color: var(--fg); border-color: var(--faint); }
 .pp-ranks li { display: flex; justify-content: space-between; gap: 6px; padding: 5px 7px; border: 1px solid var(--line); border-radius: 7px; font-variant-numeric: tabular-nums; }
 .pp .rk { color: var(--muted); font-weight: 600; }
 .pp-ranks .wl { font-weight: 700; }
+/* A ranking without a game: only its name, faint. */
+.pp-ranks li.none { border-style: dashed; }
+.pp-ranks li.none .rk { color: var(--faint); }
 .pp-last li { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); }
 .pp-last li:first-child { border-top: 0; }
 .pp-last .pip { flex: none; }
@@ -690,8 +693,10 @@ button.rank:hover { color: var(--fg); border-color: var(--faint); }
 @media (max-width: 420px) { .quick button { font-size: 14px; padding: 0 6px; } }
 /* Without an error the alert region is out of the flow, so it is not an item of the dialog grid. */
 .outcome:not(:has(.error)) { position: absolute; }
-.readonly-note { display: flex; gap: 10px; align-items: center; padding: 12px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--win) 40%, transparent); font-size: 15px; }
-.readonly-note svg { width: 20px; height: 20px; color: var(--win); flex: none; }
+.readonly-note { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 12px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--win) 40%, transparent); font-size: 15px; }
+.readonly-note > svg { width: 20px; height: 20px; color: var(--win); flex: none; }
+.readonly-note > span { flex: 1 1 200px; }
+.readonly-note .btn { white-space: nowrap; }
 .gline input[readonly] { opacity: 0.85; }
 .errors { margin: 0; padding-left: 1.2rem; display: grid; gap: 4px; }
 

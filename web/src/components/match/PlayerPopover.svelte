@@ -103,10 +103,14 @@
       const key = r.ranking.charAt(0);
       rows.set(key, [...(rows.get(key) ?? []), r]);
     }
-    return [...rows.values()];
+    // B to E have the steps 0, 2, 4 and 6. A step without a game shows as an empty tile, so
+    // each row is full and the steps are in line.
+    return [...rows].map(([key, row]) =>
+      /^[B-E]$/.test(key) && row.every((r) => /^[B-E][0246]$/.test(r.ranking))
+        ? [0, 2, 4, 6].map((n) => row.find((r) => r.ranking === `${key}${n}`) ?? { ranking: `${key}${n}`, wins: 0, losses: 0 })
+        : row,
+    );
   });
-  /** B to E have the steps 0, 2, 4 and 6: each step has its column, so the rows line up. */
-  const rankColumn = (ranking: string) => (/^[B-E][0246]$/.test(ranking) ? Number(ranking[1]) / 2 + 1 : undefined);
 
   const opponent = (r: { firstName: string; lastName: string }) => `${titleCase(r.firstName)} ${titleCase(r.lastName)}`.trim();
 
@@ -143,7 +147,11 @@
           {#each rankRows as row (row[0].ranking)}
             <ul>
               {#each row as r (r.ranking)}
-                <li style:grid-column={rankColumn(r.ranking)}><span class="rk">{r.ranking || '–'}</span><span class="wl">{r.wins}<span class="sep">/</span>{r.losses}</span></li>
+                {@const played = r.wins + r.losses > 0}
+                <li class:none={!played}>
+                  <span class="rk">{r.ranking || '–'}</span>
+                  {#if played}<span class="wl">{r.wins}<span class="sep">/</span>{r.losses}</span>{:else}<span class="sr-only">niet gespeeld</span>{/if}
+                </li>
               {/each}
             </ul>
           {/each}
