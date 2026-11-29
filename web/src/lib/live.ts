@@ -302,16 +302,6 @@ export function tally(sheet: Sheet, view: LiveView, side: Side): TallyRow[] {
   return rows;
 }
 
-// ---------------------------------------------------------------- VTTL notation
-
-/** Loser points per set, negative when the away side wins the set: "7/-4/8/5". */
-export function notation(sets: { h: number; a: number }[]): string {
-  return sets
-    .filter((s) => Number.isFinite(s.h) && Number.isFinite(s.a) && s.h !== s.a)
-    .map((s) => (s.h > s.a ? String(s.a) : `-${s.h}`))
-    .join('/');
-}
-
 // ---------------------------------------------------------------- line-up with duels
 
 /** The result of one row against one row of the other team. */

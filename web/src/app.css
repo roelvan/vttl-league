@@ -686,9 +686,8 @@ button.rank:hover { color: var(--fg); border-color: var(--faint); }
 .quick button:hover:not(:disabled) { border-color: var(--faint); background: var(--surface-2); }
 .quick button:disabled { opacity: 0.4; cursor: default; }
 @media (max-width: 420px) { .quick button { font-size: 14px; padding: 0 6px; } }
-.code { display: flex; align-items: center; gap: 8px; font-size: 15px; color: var(--muted); padding: 10px 12px; background: var(--surface-2); border-radius: 10px; flex-wrap: wrap; }
-.outcome .error { margin-bottom: 8px; }
-.code code { font: 700 15px/1 ui-monospace, 'SF Mono', Menlo, monospace; color: var(--fg); }
+/* Without an error the alert region is out of the flow, so it is not an item of the dialog grid. */
+.outcome:not(:has(.error)) { position: absolute; }
 .readonly-note { display: flex; gap: 10px; align-items: center; padding: 12px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--win) 40%, transparent); font-size: 15px; }
 .readonly-note svg { width: 20px; height: 20px; color: var(--win); flex: none; }
 .gline input[readonly] { opacity: 0.85; }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { custom } from './sheet/create';
-import { liveView, person, tally, lineup, rankValue, notation, letter } from './live';
+import { liveView, person, tally, lineup, rankValue, letter } from './live';
 import { nightCard } from './night';
 import { getSystem } from './sheet/systems';
 import type { Sheet } from './sheet/types';
@@ -149,12 +149,6 @@ describe('lineup', () => {
     expect(x.vs[home[3].key]).toMatchObject({ result: 'l', upset: false });
     // Each player meets each player of the other team.
     expect(Object.keys(home[1].vs)).toHaveLength(4);
-  });
-});
-
-describe('notation', () => {
-  it('loser points, negative when away wins', () => {
-    expect(notation([{ h: 11, a: 7 }, { h: 4, a: 11 }, { h: 11, a: 8 }, { h: 11, a: 5 }])).toBe('7/-4/8/5');
   });
 });
 

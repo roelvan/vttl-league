@@ -1,16 +1,14 @@
 <script lang="ts">
   // The captain enters final set scores only (11–6), never point by point: that is the
-  // scoreboard's job. Shows the VTTL upload notation as you type.
+  // scoreboard's job.
   import { untrack } from 'svelte';
   import Dialog from '../../dialogs/Dialog.svelte';
   import PlayerPopover, { whoOf } from './PlayerPopover.svelte';
   import Icon from '../Icon.svelte';
   import type { Sheet, SetScore } from '../../lib/sheet/types';
   import type { GameView } from '../../lib/live';
-  import { notation } from '../../lib/live';
   import { getSystem } from '../../lib/sheet/systems';
   import { gameResult, setWinner, isEmptySet } from '../../lib/sheet/score';
-  import { gameNotation } from '../../lib/sheet/export';
   import { change } from '../../lib/workspace.svelte';
   import { tone } from '../../lib/viewer.svelte';
 
@@ -97,11 +95,6 @@
     }
     return Infinity;
   });
-  const code = $derived(
-    result.won === 'empty' || result.won === 'partial' || result.won === 'error'
-      ? notation(boxes.map((s) => ({ h: Number(s.l), a: Number(s.r) })).filter((s) => Number.isFinite(s.h) && Number.isFinite(s.a)))
-      : gameNotation(result.won, boxes, sys),
-  );
 
   /** The sides in the order on screen. */
   const order = $derived<['home' | 'away', 'home' | 'away']>(flip ? ['away', 'home'] : ['home', 'away']);
@@ -283,15 +276,12 @@
     </div>
   {/if}
 
-  <!-- One block: the alert region stays in the page for screen readers, but when it is empty
-       it must not take a row (and a second gap) of the dialog grid. -->
-  <div class="outcome">
-    <div role="alert">
-      {#if showError}
-        <p class="error" id="score-error">Deze score klopt niet. Een set gaat tot {sys.pointCount}, met 2 punten verschil.</p>
-      {/if}
-    </div>
-    <div class="code"><span>VTTL-notatie</span><code>{code || '–'}</code></div>
+  <!-- The alert region stays in the page for screen readers, but when it is empty it must not
+       take a row (and a second gap) of the dialog grid. -->
+  <div class="outcome" role="alert">
+    {#if showError}
+      <p class="error" id="score-error">Deze score klopt niet. Een set gaat tot {sys.pointCount}, met 2 punten verschil.</p>
+    {/if}
   </div>
 
   {#snippet footer()}
