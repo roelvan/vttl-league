@@ -284,6 +284,9 @@ pub async fn ops(State(app): State<Arc<App>>, u: User, Json(b): Json<OpsBody>) -
         Applied::Duplicate(rev) => rev,
         Applied::Done(rev) => {
             app.push(club, json!({ "type": "ops", "id": b.id, "rev": rev, "clientId": b.client_id, "ops": b.ops }));
+            if let Err(e) = crate::boards::detach_for_ops(&app, club, &b.id, &b.ops) {
+                tracing::warn!(club = %club, sheet = %b.id, "board detach: {e:#}");
+            }
             crate::uploader::schedule(&app, club, &b.id);
             rev
         }

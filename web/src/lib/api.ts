@@ -159,6 +159,7 @@ export const api = {
   deleteDevice: (id: string) => request<void>('DELETE', `/api/devices?id=${encodeURIComponent(id)}`),
   boardStates: () => request<BoardState[]>('GET', '/api/boards'),
   linkBoard: (b: BoardLink) => request<BoardState>('POST', '/api/boards/link', b),
+  unlinkBoard: (device: string) => request<void>('POST', '/api/boards/unlink', { device }),
   // Public, read-only (no login): anyone with the link follows live.
   publicClubs: () => request<ClubLine[]>('GET', '/api/public/clubs'),
   publicClub: (club: string) => request<MatchList & { club: Club | null }>('GET', `/api/public/club?club=${encodeURIComponent(club)}`),

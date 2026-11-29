@@ -16,6 +16,7 @@
     board = null,
     onenter,
     onsend,
+    onunlink,
     onstats,
     oninfo,
     onsets,
@@ -28,6 +29,8 @@
     board?: BoardLive | null;
     onenter: (g: GameView) => void;
     onsend?: (g: GameView) => void;
+    /** Detaches the scoreboard linked to this table. */
+    onunlink?: () => void;
     /** Opens the statistics of the game on the board. */
     onstats?: (g: GameView) => void;
     /** Opens the player widget next to `at` (the ranking). */
@@ -142,6 +145,11 @@
     if (!g || !onsend) return;
     if (linked && !confirm('⚠️ Ben je zeker dat je de match opnieuw wil starten?')) return;
     onsend(g);
+  }
+  function unlink() {
+    if (!linked || !onunlink) return;
+    if (!confirm('Scorebord loskoppelen van deze wedstrijd? Je kan de score dan manueel invullen.')) return;
+    onunlink();
   }
   /** The sides in the order on screen. */
   const first = $derived((flip ? g?.away : g?.home)!);
@@ -278,6 +286,11 @@
             <button class="btn ghost" type="button" onclick={() => onstats(g)}><Icon name="stats" />Statistieken</button>
           {:else}
             <button class="btn ghost" type="button" onclick={() => onenter(g)}>Score</button>
+          {/if}
+          {#if linked && onunlink}
+            <button class="btn ghost" type="button" onclick={unlink} title="Scorebord loskoppelen">
+              <Icon name="unlink" />Loskoppelen
+            </button>
           {/if}
         </div>
       {:else}

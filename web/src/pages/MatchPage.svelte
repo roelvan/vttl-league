@@ -15,7 +15,7 @@
   import { canEdit } from '../lib/access';
   import { ownIsAway } from '../lib/viewer.svelte';
   import { warmPlayers } from '../lib/players.svelte';
-  import { boardFor, liveGamesFor, playFor, sendToBoard, timeoutsUsedFor } from '../lib/boards.svelte';
+  import { boardFor, liveGamesFor, playFor, sendToBoard, timeoutsUsedFor, unlinkBoard } from '../lib/boards.svelte';
   import { link } from '../lib/router.svelte';
   import { urls, type MenuAction } from '../lib/nav';
   import type { MatchRow } from '../lib/types';
@@ -152,6 +152,7 @@
               board={boards[t.index]}
               onenter={(g) => (entry = g.index)}
               onsend={(g) => sendToBoard(matchId, sheet, t, g)}
+              onunlink={t.device ? () => unlinkBoard(t.device!) : undefined}
               onstats={(g) => (stats = g.index)}
               oninfo={showInfo}
               onsets={(g, sets) => change(matchId, [{ p: ['results', g.index], v: sets }])}
@@ -185,6 +186,7 @@
       {flip}
       tableNo={tableOf(entryGame)?.no ?? null}
       boardBusy={boardBusy(entryGame)}
+      onunlink={editable && boardBusy(entryGame) && tableOf(entryGame)?.device ? () => unlinkBoard(tableOf(entryGame)!.device!) : undefined}
       onclose={() => (entry = null)}
       onstats={hasPlay(entryGame) ? () => ((stats = entryGame.index), (entry = null)) : undefined}
     />

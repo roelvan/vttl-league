@@ -6,9 +6,10 @@
 //! and stores the link. Updates (`tabletennis/{device}/{boardMatch}/update`) count only for a
 //! linked device; the first update after the link fixes the board's own match id, and updates
 //! for any other board match are ignored. When the board match is finished, the server writes
-//! the set scores into the match (the server then uploads it). The link stays until the next
-//! "Naar scorebord" for this board: an undo on the board after the end opens the game again,
-//! and the next end writes the corrected set scores (see `effect`).
+//! the set scores into the match (the server then uploads it). For a short undo window after
+//! the end (`UNDO_WINDOW_MS`), an undo on the board still opens the game again and a new end
+//! writes the corrected set scores (see `effect`); after that window, or after a manual edit or
+//! unlink, the server stops listening to the board for that game.
 //! The last state of a linked board is also in the database, so a restart of the server keeps it.
 //! Player 1 on the board = home side.
 
@@ -56,6 +57,14 @@ pub const MIGRATION_STATE: &str = "ALTER TABLE board_link ADD COLUMN state TEXT;
 /// The board match of the link before this one: its updates are not for the new game.
 pub const MIGRATION_OLD_MATCH: &str = "ALTER TABLE board_link ADD COLUMN old_match TEXT;";
 
+/// Whether the link is active: unlinking keeps the row's `old_match` so late repeats of the old
+/// board match are still ignored after the next "Naar scorebord".
+pub const MIGRATION_ACTIVE: &str = "ALTER TABLE board_link ADD COLUMN active INTEGER NOT NULL DEFAULT 1;";
+
+/// How long after a board finishes a game an undo on the board may still reopen or change it.
+/// After this window the server stops listening to the board for that game.
+pub const UNDO_WINDOW_MS: i64 = 30_000;
+
 /// What the browsers get for a board (web/src/lib/boards.svelte.ts `BoardState`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -77,6 +86,9 @@ pub struct BoardState {
     pub finished: bool,
     /// Epoch ms (server time) of the last update.
     pub at: i64,
+    /// Epoch ms (server time) when this board match finished (None while running).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finished_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -152,10 +164,10 @@ impl Db {
     /// match of the old link is kept as `old_match` (`l.old_match` is not used).
     pub fn link_board(&self, l: &Link) -> anyhow::Result<()> {
         self.conn().execute(
-            "INSERT INTO board_link(device, club, sheet, game, account, board_match, linked_at) VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6)
+            "INSERT INTO board_link(device, club, sheet, game, account, board_match, linked_at, active) VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6, 1)
              ON CONFLICT(device) DO UPDATE SET club = excluded.club, sheet = excluded.sheet, game = excluded.game,
                account = excluded.account, old_match = COALESCE(board_link.board_match, board_link.old_match),
-               board_match = NULL, state = NULL, linked_at = excluded.linked_at",
+               board_match = NULL, state = NULL, linked_at = excluded.linked_at, active = 1",
             params![l.device, l.club, l.sheet, l.game, l.account, db::now()],
         )?;
         Ok(())
@@ -164,40 +176,57 @@ impl Db {
     pub fn board_link(&self, device: &str) -> anyhow::Result<Option<Link>> {
         Ok(self
             .conn()
-            .query_row("SELECT device, club, sheet, game, account, board_match, old_match FROM board_link WHERE device = ?1", params![device], |r| {
+            .query_row("SELECT device, club, sheet, game, account, board_match, old_match FROM board_link WHERE device = ?1 AND active = 1", params![device], |r| {
                 Ok(Link { device: r.get(0)?, club: r.get(1)?, sheet: r.get(2)?, game: r.get(3)?, account: r.get(4)?, board_match: r.get(5)?, old_match: r.get(6)? })
             })
             .optional()?)
     }
 
     pub fn set_board_match(&self, device: &str, board_match: &str) -> anyhow::Result<()> {
-        self.conn().execute("UPDATE board_link SET board_match = ?2 WHERE device = ?1", params![device, board_match])?;
+        self.conn().execute("UPDATE board_link SET board_match = ?2 WHERE device = ?1 AND active = 1", params![device, board_match])?;
         Ok(())
     }
 
-    /// Keeps the last state of a linked board. Does nothing when the board has no link.
+    /// Keeps the last state of a linked board. Does nothing when the board has no active link.
     pub fn save_board_state(&self, s: &BoardState) -> anyhow::Result<()> {
-        self.conn().execute("UPDATE board_link SET state = ?2 WHERE device = ?1", params![s.device, serde_json::to_string(s)?])?;
+        self.conn().execute("UPDATE board_link SET state = ?2 WHERE device = ?1 AND active = 1", params![s.device, serde_json::to_string(s)?])?;
         Ok(())
     }
 
-    /// The kept states of all linked boards. A state that does not parse is skipped.
-    pub fn board_states(&self) -> anyhow::Result<Vec<BoardState>> {
+    /// The kept states of all active linked boards. A state that does not parse is skipped.
+    pub fn board_states(&self) -> anyhow::Result<Vec<(String, BoardState)>> {
         let c = self.conn();
-        let mut st = c.prepare("SELECT state FROM board_link WHERE state IS NOT NULL")?;
-        let rows = st.query_map([], |r| r.get::<_, String>(0))?;
-        Ok(rows.collect::<Result<Vec<_>, _>>()?.iter().filter_map(|s| serde_json::from_str(s).ok()).collect())
+        let mut st = c.prepare("SELECT club, state FROM board_link WHERE state IS NOT NULL AND active = 1")?;
+        let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        Ok(rows
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .filter_map(|(club, s)| serde_json::from_str(&s).ok().map(|st| (club, st)))
+            .collect())
     }
 
+    /// Deactivates the link of a board while keeping its last `board_match` as `old_match`, so
+    /// late updates of that finished/aborted match are still ignored after the next link.
     pub fn unlink_board(&self, device: &str) -> anyhow::Result<()> {
-        self.conn().execute("DELETE FROM board_link WHERE device = ?1", params![device])?;
+        self.conn().execute(
+            "UPDATE board_link SET active = 0, old_match = COALESCE(board_match, old_match), board_match = NULL, state = NULL WHERE device = ?1",
+            params![device],
+        )?;
         Ok(())
     }
 
     pub fn links_of(&self, club: &str) -> anyhow::Result<Vec<String>> {
         let c = self.conn();
-        let mut st = c.prepare("SELECT device FROM board_link WHERE club = ?1")?;
+        let mut st = c.prepare("SELECT device FROM board_link WHERE club = ?1 AND active = 1")?;
         let rows = st.query_map(params![club], |r| r.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Active linked boards for one game of a match.
+    pub fn links_of_game(&self, club: &str, sheet: &str, game: i64) -> anyhow::Result<Vec<String>> {
+        let c = self.conn();
+        let mut st = c.prepare("SELECT device FROM board_link WHERE club = ?1 AND sheet = ?2 AND game = ?3 AND active = 1")?;
+        let rows = st.query_map(params![club, sheet, game], |r| r.get(0))?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
@@ -286,18 +315,23 @@ pub enum Effect {
     Write,
     /// An undo after the end: the game runs again, so its set scores go out of the record.
     Reopen,
-    /// The board changed a finished game that somebody corrected by hand since: the hand wins
-    /// and the board loses its link.
+    /// The undo window expired, or somebody corrected the game by hand since: the board loses
+    /// its link and no longer changes this game.
     Detach,
 }
 
 /// `prev` = the last state of this board for the linked game, `stored` = `results[game]` of
-/// the match record. A board that finished the game can still change it (undo, then other
-/// points), but only while the record holds what the board wrote.
-pub fn effect(prev: Option<&BoardState>, s: &MatchState, stored: &Value) -> Effect {
+/// the match record, `at` = server epoch ms of this update. A board that finished the game can
+/// still change it (undo, then other points), but only within `UNDO_WINDOW_MS` and while the
+/// record still holds what the board wrote.
+pub fn effect(prev: Option<&BoardState>, s: &MatchState, stored: &Value, at: i64) -> Effect {
     let Some(prev) = prev.filter(|p| p.finished) else {
         return if s.finished { Effect::Write } else { Effect::Show };
     };
+    let since = prev.finished_at.unwrap_or(prev.at);
+    if at - since > UNDO_WINDOW_MS {
+        return Effect::Detach;
+    }
     // The same end again (the board repeats its last message): nothing new.
     if s.finished && s.games == prev.games && s.points == prev.points {
         return Effect::Show;
@@ -374,15 +408,12 @@ impl Boards {
         self.live.lock().unwrap().get(device).cloned()
     }
 
-    /// Puts back the states that the database kept (after a restart of the server).
-    pub fn restore(&self, states: Vec<BoardState>) {
-        for s in states {
-            self.set_state(s);
-        }
-    }
-
     fn set_state(&self, s: BoardState) {
         self.live.lock().unwrap().insert(s.device.clone(), s);
+    }
+
+    pub fn clear_state(&self, device: &str) {
+        self.live.lock().unwrap().remove(device);
     }
 
     /// Sends the names to the board (retained, like vttl-api `publishDeviceConfig`).
@@ -473,16 +504,23 @@ fn on_publish(app: &Arc<App>, topic: &str, payload: &[u8]) -> anyhow::Result<()>
     }
     let stored = sheet.map(|x| x.doc["results"][link.game as usize].clone()).unwrap_or(Value::Null);
     let prev = app.boards.state(device).filter(|p| p.sheet.as_deref() == Some(link.sheet.as_str()) && p.game == Some(link.game));
-    let effect = effect(prev.as_ref(), &s, &stored);
+    let effect = effect(prev.as_ref(), &s, &stored, at);
     if effect == Effect::Detach {
-        app.db.unlink_board(device)?;
-        tracing::info!(club = %link.club, sheet = %link.sheet, game = link.game, "board changed a game that was corrected by hand: link removed");
-        app.push(&link.club, json!({ "type": "board", "device": device, "lastSeen": at }));
+        detach(app, &link.club, device, Some(at))?;
+        tracing::info!(club = %link.club, sheet = %link.sheet, game = link.game, "board detached (undo window expired or edited by hand)");
         return Ok(());
     }
     if fix {
         app.db.set_board_match(device, topic_match)?;
     }
+    let finished_at = if s.finished {
+        match prev.as_ref().filter(|p| p.finished && effect == Effect::Show) {
+            Some(p) => Some(p.finished_at.unwrap_or(p.at)),
+            None => Some(at),
+        }
+    } else {
+        None
+    };
     let state = BoardState {
         device: device.to_string(),
         sheet: Some(link.sheet.clone()),
@@ -496,17 +534,99 @@ fn on_publish(app: &Arc<App>, topic: &str, payload: &[u8]) -> anyhow::Result<()>
         timeout: s.timeout.clone(),
         finished: s.finished,
         at,
+        finished_at,
     };
     app.boards.set_state(state.clone());
     // Also the finished state: after a restart, an undo on the board must still find it.
     app.db.save_board_state(&state)?;
     app.push(&link.club, json!({ "type": "board", "device": device, "lastSeen": at, "state": state }));
     match effect {
-        Effect::Write => write_result(app, &link, &s)?,
+        Effect::Write => {
+            write_result(app, &link, &s)?;
+            if let Some(fin) = finished_at {
+                schedule_expire(app, link.club.clone(), device.to_string(), link.sheet.clone(), link.game, fin, UNDO_WINDOW_MS as u64);
+            }
+        }
         Effect::Reopen => reopen(app, &link, &s, &stored)?,
         Effect::Show | Effect::Detach => {}
     }
     Ok(())
+}
+
+/// Detaches a board from its linked game in storage and memory, and notifies browsers.
+pub fn detach(app: &Arc<App>, club: &str, device: &str, last_seen: Option<i64>) -> anyhow::Result<()> {
+    app.db.unlink_board(device)?;
+    app.boards.clear_state(device);
+    let msg = match last_seen {
+        Some(at) => json!({ "type": "board", "device": device, "lastSeen": at, "state": null }),
+        None => json!({ "type": "board", "device": device, "state": null }),
+    };
+    app.push(club, msg);
+    Ok(())
+}
+
+/// Detaches any board linked to a game whose set scores were changed manually.
+pub fn detach_for_ops(app: &Arc<App>, club: &str, sheet: &str, ops: &[Op]) -> anyhow::Result<()> {
+    let mut games: Vec<i64> = ops
+        .iter()
+        .filter_map(|op| match op.p.as_slice() {
+            [Value::String(k), Value::Number(n), ..] if k == "results" => n.as_i64(),
+            _ => None,
+        })
+        .collect();
+    games.sort_unstable();
+    games.dedup();
+    for game in games {
+        for device in app.db.links_of_game(club, sheet, game)? {
+            detach(app, club, &device, None)?;
+            tracing::info!(club = %club, sheet = %sheet, game, device = %device, "board detached after manual score edit");
+        }
+    }
+    Ok(())
+}
+
+/// Puts back the active board states kept in SQLite after a server restart. Finished links whose
+/// undo window already expired are detached right away; ones still in the window get a timer.
+pub fn restore(app: &Arc<App>) -> anyhow::Result<()> {
+    let now = now_ms();
+    for (club, s) in app.db.board_states()? {
+        if s.finished {
+            let since = s.finished_at.unwrap_or(s.at);
+            let elapsed = now - since;
+            if elapsed > UNDO_WINDOW_MS {
+                app.db.unlink_board(&s.device)?;
+                continue;
+            }
+            if let (Some(sheet), Some(game)) = (s.sheet.clone(), s.game) {
+                let remaining = (UNDO_WINDOW_MS - elapsed).max(0) as u64;
+                schedule_expire(app, club, s.device.clone(), sheet, game, since, remaining);
+            }
+        }
+        app.boards.set_state(s);
+    }
+    Ok(())
+}
+
+/// Detaches a finished board once its undo window passes, unless it was reopened or relinked.
+fn schedule_expire(app: &Arc<App>, club: String, device: String, sheet: String, game: i64, finished_at: i64, delay_ms: u64) {
+    let Ok(handle) = tokio::runtime::Handle::try_current() else { return };
+    let app = app.clone();
+    handle.spawn(async move {
+        tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+        let still_same = app.boards.state(&device).is_some_and(|s| {
+            s.finished
+                && s.sheet.as_deref() == Some(sheet.as_str())
+                && s.game == Some(game)
+                && s.finished_at.unwrap_or(s.at) == finished_at
+        });
+        if still_same {
+            if let Err(e) = detach(&app, &club, &device, None) {
+                tracing::warn!(club = %club, device = %device, "board expire detach: {e:#}");
+            } else {
+                tracing::info!(club = %club, sheet = %sheet, game, device = %device, "board detached after undo window");
+            }
+        }
+    });
 }
 
 /// What the match record keeps of a board game, for the stats after the game
@@ -586,7 +706,10 @@ pub struct IdQuery {
 }
 
 pub async fn delete_device(State(app): State<Arc<App>>, u: User, Query(q): Query<IdQuery>) -> Result<StatusCode, ApiError> {
-    app.db.delete_device(u.club()?, &q.id)?;
+    let club = u.club()?;
+    app.db.delete_device(club, &q.id)?;
+    app.boards.clear_state(&q.id);
+    app.push(club, json!({ "type": "board", "device": q.id, "state": null }));
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -652,11 +775,27 @@ pub async fn link(State(app): State<Arc<App>>, u: User, Json(b): Json<LinkBody>)
         timeout: None,
         finished: false,
         at: now_ms(),
+        finished_at: None,
     };
     app.boards.set_state(state.clone());
     app.db.save_board_state(&state)?;
     app.push(club, json!({ "type": "board", "device": b.device, "state": state }));
     Ok(Json(state))
+}
+
+#[derive(Deserialize)]
+pub struct UnlinkBody {
+    device: String,
+}
+
+pub async fn unlink(State(app): State<Arc<App>>, u: User, Json(b): Json<UnlinkBody>) -> Result<StatusCode, ApiError> {
+    let club = u.club()?;
+    if !app.db.has_device(club, &b.device)? {
+        return Err(ApiError::NotFound(format!("Scorebord {} hoort niet bij deze club", b.device)));
+    }
+    detach(&app, club, &b.device, None)?;
+    tracing::info!(club = %club, device = %b.device, account = %u.account.account, "board unlinked by user");
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[cfg(test)]
@@ -752,8 +891,25 @@ mod tests {
     fn played(games: &[(u8, u8)], points: &str, finished: bool) -> MatchState {
         MatchState { duration_ms: 0, best_of: 5, point_count: 0, games: games.to_vec(), current: (0, 0), games_won: (0, 0), server: 1, first_server: 2, points: points.into(), finished, timeout: None }
     }
+    fn shown_at(s: &MatchState, at: i64, finished_at: Option<i64>) -> BoardState {
+        BoardState {
+            device: "b1".into(),
+            sheet: Some("S/1".into()),
+            game: Some(3),
+            current: s.current,
+            games: s.games.clone(),
+            server: 1,
+            first_server: 2,
+            points: s.points.clone(),
+            duration_ms: 0,
+            timeout: None,
+            finished: s.finished,
+            at,
+            finished_at,
+        }
+    }
     fn shown(s: &MatchState) -> BoardState {
-        BoardState { device: "b1".into(), sheet: Some("S/1".into()), game: Some(3), current: s.current, games: s.games.clone(), server: 1, first_server: 2, points: s.points.clone(), duration_ms: 0, timeout: None, finished: s.finished, at: 0 }
+        shown_at(s, 1000, s.finished.then_some(1000))
     }
 
     #[test]
@@ -778,24 +934,32 @@ mod tests {
         let wrote = result_boxes(&end, 5);
         let running = played(&[(11, 7), (11, 5)], "00", false);
         // a running game: the end writes, a point only shows
-        assert_eq!(effect(None, &running, &Value::Null), Effect::Show);
-        assert_eq!(effect(Some(&shown(&running)), &running, &Value::Null), Effect::Show);
-        assert_eq!(effect(Some(&shown(&running)), &end, &Value::Null), Effect::Write);
-        assert_eq!(effect(None, &end, &Value::Null), Effect::Write);
-        // the board repeats its end: nothing to write again
-        assert_eq!(effect(Some(&shown(&end)), &end, &wrote), Effect::Show);
-        // an undo after the end, then the end with another score
-        assert_eq!(effect(Some(&shown(&end)), &running, &wrote), Effect::Reopen);
+        assert_eq!(effect(None, &running, &Value::Null, 1000), Effect::Show);
+        assert_eq!(effect(Some(&shown(&running)), &running, &Value::Null, 2000), Effect::Show);
+        assert_eq!(effect(Some(&shown(&running)), &end, &Value::Null, 2000), Effect::Write);
+        assert_eq!(effect(None, &end, &Value::Null, 1000), Effect::Write);
+        // the board repeats its end within the undo window: nothing to write again
+        assert_eq!(effect(Some(&shown(&end)), &end, &wrote, 10_000), Effect::Show);
+        // an undo within 30 s after the end, then the end with another score
+        assert_eq!(effect(Some(&shown(&end)), &running, &wrote, 1000 + UNDO_WINDOW_MS), Effect::Reopen);
         let empty = Value::Array(reopen_ops(3, 5)[0].v.as_array().unwrap().clone());
         let end2 = played(&[(11, 7), (11, 5), (12, 10)], "001", true);
-        assert_eq!(effect(Some(&shown(&running)), &end2, &empty), Effect::Write);
-        // the undo message was lost: the new end follows the old end
-        assert_eq!(effect(Some(&shown(&end)), &end2, &wrote), Effect::Write);
+        assert_eq!(effect(Some(&shown(&running)), &end2, &empty, 35_000), Effect::Write);
+        // the undo message was lost: the new end follows the old end within 30 s
+        assert_eq!(effect(Some(&shown(&end)), &end2, &wrote, 20_000), Effect::Write);
         // somebody corrected the result by hand: the board does not touch it
         let mut hand = wrote.clone();
         hand[2] = json!({ "l": "11", "r": "8" });
-        assert_eq!(effect(Some(&shown(&end)), &running, &hand), Effect::Detach);
-        assert_eq!(effect(Some(&shown(&end)), &end2, &hand), Effect::Detach);
+        assert_eq!(effect(Some(&shown(&end)), &running, &hand, 5000), Effect::Detach);
+        assert_eq!(effect(Some(&shown(&end)), &end2, &hand, 5000), Effect::Detach);
+        // after 30 s the server stops listening to the board, even if it repeated updates in between
+        let repeated = shown_at(&end, 25_000, Some(1000));
+        assert_eq!(effect(Some(&repeated), &running, &wrote, 1000 + UNDO_WINDOW_MS + 1), Effect::Detach);
+        assert_eq!(effect(Some(&repeated), &end, &wrote, 1000 + UNDO_WINDOW_MS + 1), Effect::Detach);
+        assert_eq!(effect(Some(&repeated), &end2, &wrote, 1000 + UNDO_WINDOW_MS + 1), Effect::Detach);
+        // legacy state without finished_at falls back to `at`
+        let legacy = shown_at(&end, 1000, None);
+        assert_eq!(effect(Some(&legacy), &running, &wrote, 1000 + UNDO_WINDOW_MS + 1), Effect::Detach);
     }
 
     #[test]
@@ -856,18 +1020,41 @@ mod tests {
             timeout: Some(Timeout { active: false, owner: 0, p1_used: true, p2_used: false, expired: false, deadline: 0 }),
             finished: false,
             at: 7,
+            finished_at: None,
         };
         // No link: nothing to keep.
         db.save_board_state(&state).unwrap();
         assert!(db.board_states().unwrap().is_empty());
         db.link_board(&link(None)).unwrap();
         db.save_board_state(&state).unwrap();
-        assert_eq!(db.board_states().unwrap(), vec![state.clone()]);
+        assert_eq!(db.board_states().unwrap(), vec![("W1".into(), state.clone())]);
         // A new link starts without a state; the end of the link removes it.
         db.link_board(&link(None)).unwrap();
         assert!(db.board_states().unwrap().is_empty());
         db.save_board_state(&state).unwrap();
         db.unlink_board("b1").unwrap();
         assert!(db.board_states().unwrap().is_empty());
+        assert!(db.board_link("b1").unwrap().is_none());
+        assert!(db.links_of("W1").unwrap().is_empty());
+        assert!(db.links_of_game("W1", "S/1", 3).unwrap().is_empty());
+    }
+
+    #[test]
+    fn unlinking_still_remembers_the_old_board_match() {
+        let db = db::memory();
+        db.save_device("W1", "b1", "Tafel 7").unwrap();
+        db.link_board(&link(None)).unwrap();
+        db.set_board_match("b1", "m1").unwrap();
+        assert_eq!(db.links_of_game("W1", "S/1", 3).unwrap(), vec!["b1".to_string()]);
+        // Unlink (e.g. after 30 s or manual unlink): updates for m1 are now ignored.
+        db.unlink_board("b1").unwrap();
+        assert!(db.board_link("b1").unwrap().is_none());
+        assert_eq!(decide(db.board_link("b1").unwrap().as_ref(), "m1"), Decision::Ignore);
+        // When the next game is sent to the board, late repeats of m1 are STILL ignored.
+        db.link_board(&Link { game: 4, ..link(None) }).unwrap();
+        let l = db.board_link("b1").unwrap().unwrap();
+        assert_eq!((l.board_match.as_deref(), l.old_match.as_deref()), (None, Some("m1")));
+        assert_eq!(decide(Some(&l), "m1"), Decision::Ignore);
+        assert_eq!(decide(Some(&l), "m2"), Decision::Show { fix_match: true });
     }
 }

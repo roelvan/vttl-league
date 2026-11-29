@@ -19,6 +19,7 @@
     editable,
     tableNo = null,
     boardBusy = false,
+    onunlink,
     onclose,
     onstats,
     flip = false,
@@ -28,14 +29,28 @@
     game: GameView;
     editable: boolean;
     tableNo?: string | null;
-    /** The game is live on a scoreboard: read-only until it ends. */
+    /** The game is live on a scoreboard: read-only until it ends or is unlinked. */
     boardBusy?: boolean;
+    /** Detaches the linked scoreboard so the captain can enter set scores manually. */
+    onunlink?: () => Promise<void> | void;
     onclose: () => void;
     /** Set when a scoreboard counted this game: opens its statistics (after a save). */
     onstats?: () => void;
     /** The own club plays away: the away player comes first, in the home colour. */
     flip?: boolean;
   } = $props();
+
+  let unlinking = $state(false);
+  async function unlink() {
+    if (!onunlink || unlinking) return;
+    if (!confirm('Scorebord loskoppelen van deze wedstrijd? Je kan de score dan manueel invullen.')) return;
+    unlinking = true;
+    try {
+      await onunlink();
+    } finally {
+      unlinking = false;
+    }
+  }
 
   const sys = $derived(getSystem(sheet.matchSystemId));
   const readonly = $derived(!editable || boardBusy);
@@ -240,7 +255,16 @@
   {#if boardBusy}
     <div class="readonly-note">
       <Icon name="board" />
-      <span>De scores op tafel {tableNo} komen van het scorebord. Na de wedstrijd kan een kapitein ze nog verbeteren.</span>
+      <span>
+        {#if onunlink}
+          De scores op tafel {tableNo} komen van het scorebord. Koppel los om ze zelf in te vullen.
+        {:else}
+          De scores op tafel {tableNo} komen van het scorebord. Na de wedstrijd kan een kapitein ze nog verbeteren.
+        {/if}
+      </span>
+      {#if onunlink}
+        <button class="btn ghost" type="button" onclick={unlink} disabled={unlinking}><Icon name="unlink" />Loskoppelen</button>
+      {/if}
     </div>
   {:else if !editable}
     <div class="readonly-note"><Icon name="info" /><span>Alleen lezen.</span></div>

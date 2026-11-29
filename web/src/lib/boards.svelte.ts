@@ -4,7 +4,7 @@
 // sends the player names to the board (MQTT config topic) and stores the link. Updates from a
 // board without a link are ignored by the server. Player 1 on the board is always the home side.
 
-import { api, ApiError } from './api';
+import { api, ApiError, OfflineError } from './api';
 import { ws } from './workspace.svelte';
 import { publicClub } from './viewer.svelte';
 import type { BoardPlay, Sheet } from './sheet/types';
@@ -181,5 +181,22 @@ export async function sendToBoard(matchId: string, _sheet: Sheet, table: TableVi
     ws.message = `Spelers van wedstrijd ${game.pos} naar ${deviceAlias(table.device)} gestuurd`;
   } catch (e) {
     ws.message = e instanceof ApiError ? `Scorebord: ${e.message}` : 'Het scorebord is niet bereikbaar.';
+  }
+}
+
+/** Detaches a board from its current game so scores can be entered manually. */
+export async function unlinkBoard(device: string) {
+  try {
+    await api.unlinkBoard(device);
+    delete boards.live[device];
+    ws.message = `${deviceAlias(device)} losgekoppeld`;
+  } catch (e) {
+    if (e instanceof OfflineError) {
+      // Offline: unlock manual entry locally; the queued score edit will detach the board on reconnect.
+      delete boards.live[device];
+      ws.message = `${deviceAlias(device)} lokaal losgekoppeld (offline)`;
+    } else {
+      ws.message = e instanceof ApiError ? `Scorebord: ${e.message}` : 'Loskoppelen mislukt.';
+    }
   }
 }
