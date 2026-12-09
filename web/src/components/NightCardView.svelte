@@ -79,14 +79,17 @@
   const label = $derived(
     `${teams[0].name} tegen ${teams[1].name}${hasScore ? `, ${teams[0].score}–${teams[1].score}` : ''}${card.state === 'live' ? ', bezig' : ''}`,
   );
+  const clickable = $derived(card.state !== 'withdrawn');
   const who = (o: number) => (o === 1 ? 'thuis' : o === 2 ? 'bezoekers' : 'scheidsrechter');
 </script>
 
 <!-- The card opens the match. It is a block with a link over it, not a link: the player
      buttons of the line-ups are inside, and a link cannot hold a button. -->
-<div class="tm" class:current>
-  <!-- A match of two other clubs opens on the pages of the home club: that club has the live data. -->
-  <a class="tm-open" href={card.neutral ? urls.matchAt(r.homeClub, r.matchId, inDivision) : urls.match(r.matchId, inDivision)} onclick={link} aria-current={current ? 'page' : undefined} aria-label={label}></a>
+<div class="tm" class:current class:static={!clickable}>
+  {#if clickable}
+    <!-- A match of two other clubs opens on the pages of the home club: that club has the live data. -->
+    <a class="tm-open" href={card.neutral ? urls.matchAt(r.homeClub, r.matchId, inDivision) : urls.match(r.matchId, inDivision)} onclick={link} aria-current={current ? 'page' : undefined} aria-label={label}></a>
+  {/if}
   <div class="tm-top">
     {#if inDivision}
       <span>{r.date ? shortDate(r.date) : r.matchId}</span>
