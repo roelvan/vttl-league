@@ -1,9 +1,8 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import Loading from '../Loading.svelte';
-  // Pick the players of one team from the strength list. Picked players get their slot in
-  // ranking order (strength-list index), as on the VTTL sheet. Players with the same index may
-  // stand in any order: they keep the order of the clicks.
+  // Pick the players of one team from the strength list. Picked players keep the order in
+  // which they are clicked, since some competitions allow a custom lineup order.
   import { members as cachedMembers, loadMembers, clubName } from '../../lib/data.svelte';
   import { change } from '../../lib/workspace.svelte';
   import Icon from '../Icon.svelte';
@@ -60,11 +59,10 @@
 
   const memberOf = (n: string) => (list ?? []).find((m) => String(m.uniqueIndex) === n);
 
-  /** `nums` is the wanted order; only the index decides beyond that (stable sort). */
+  /** `nums` is the wanted slot order (the order of the clicks). */
   function write(nums: string[], cap = captain) {
     const ms = nums.map(memberOf).filter((m): m is Member => !!m);
     // Players that are not in the list (typed before, or from VTTL) drop out.
-    ms.sort((a, b) => a.rankingIndex - b.rankingIndex);
     const ops: Op[] = [];
     singles.forEach(({ player }, i) => {
       const m = ms[i];

@@ -90,7 +90,7 @@
     </div>
     <div class="card-h"><h2>Opstelling en scoreborden</h2></div>
     <p class="hint">
-      De spelers staan in volgorde van klassement, zoals op het VTTL-blad. De {view.games.length} wedstrijden volgen daaruit.
+      De spelers staan in de volgorde waarin je ze aanklikt. De {view.games.length} wedstrijden volgen daaruit.
     </p>
   </section>
 
