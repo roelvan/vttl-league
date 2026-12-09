@@ -368,6 +368,8 @@ struct MatchHead<'a> {
     division_category: i64,
     is_home_forfeited: bool,
     is_away_forfeited: bool,
+    is_home_withdrawn: bool,
+    is_away_withdrawn: bool,
     is_validated: bool,
     is_locked: bool,
     is_bye: bool,
@@ -390,30 +392,32 @@ fn head(m: &TeamMatch) -> MatchHead<'_> {
         division_category: m.division_category,
         is_home_forfeited: m.is_home_forfeited,
         is_away_forfeited: m.is_away_forfeited,
+        is_home_withdrawn: m.is_home_withdrawn,
+        is_away_withdrawn: m.is_away_withdrawn,
         is_validated: m.is_validated,
         is_locked: m.is_locked,
         is_bye: m.is_bye,
     }
 }
 
-/// "haah-…": the winner of each individual game, ordered by position.
+/// "haah-…": the winner of each individual game, ordered by position. None when no game has a winner.
 fn game_winners(d: &tabt::MatchDetails) -> Option<String> {
     if d.results.is_empty() {
         return None;
     }
     let mut r: Vec<&tabt::IndividualResult> = d.results.iter().collect();
     r.sort_by_key(|g| g.position);
-    Some(
-        r.iter()
-            .map(|g| match (g.is_home_forfeited, g.is_away_forfeited) {
-                (false, true) => 'h',
-                (true, false) => 'a',
-                _ if g.home_sets > g.away_sets => 'h',
-                _ if g.away_sets > g.home_sets => 'a',
-                _ => '-',
-            })
-            .collect(),
-    )
+    let out: String = r
+        .iter()
+        .map(|g| match (g.is_home_forfeited, g.is_away_forfeited) {
+            (false, true) => 'h',
+            (true, false) => 'a',
+            _ if g.home_sets > g.away_sets => 'h',
+            _ if g.away_sets > g.home_sets => 'a',
+            _ => '-',
+        })
+        .collect();
+    out.contains(['h', 'a']).then_some(out)
 }
 
 /// "Vl-B234" and "VLB234" are the same club.

@@ -30,7 +30,11 @@ export function standingOf(ranking: RankingEntry[] | undefined, club: string, te
 /** The colour class of a place: gold, silver, bronze, or none. */
 export const placeClass = (position: number) => (position >= 1 && position <= 3 ? `p${position}` : '');
 
-export type NightState = 'live' | 'final' | 'soon' | 'bye';
+export type NightState = 'live' | 'final' | 'soon' | 'bye' | 'withdrawn';
+
+/** Algemeen forfait (AF): one of the teams withdrew from the division. */
+export const isWithdrawn = (row: Pick<MatchRow, 'score' | 'isHomeWithdrawn' | 'isAwayWithdrawn'>) =>
+  !!row.isHomeWithdrawn || !!row.isAwayWithdrawn || /\(\s*af\s*\)/i.test(row.score);
 
 export interface NightCard {
   row: MatchRow;
@@ -80,8 +84,24 @@ function lineupOf(sheet: Sheet | undefined): NightCard['lineup'] {
 export function nightCard(row: MatchRow, sheet: Sheet | undefined, known: Sheet | undefined = sheet): NightCard {
   const division = shortDivision(row.divisionName ?? '');
   const neutral = !!row.neutral;
-  if (row.isBye) {
-    return { row, division, isHome: row.isHome, neutral, homeScore: null, awayScore: null, segments: [], played: 0, total: 0, state: 'bye', tables: '', outcome: null, live: [], boxes: 0, lineup: null };
+  if (row.isBye || isWithdrawn(row)) {
+    return {
+      row,
+      division,
+      isHome: row.isHome,
+      neutral,
+      homeScore: null,
+      awayScore: null,
+      segments: [],
+      played: 0,
+      total: 0,
+      state: row.isBye ? 'bye' : 'withdrawn',
+      tables: '',
+      outcome: null,
+      live: [],
+      boxes: 0,
+      lineup: null,
+    };
   }
   let homeScore: number | null = null;
   let awayScore: number | null = null;
@@ -112,12 +132,20 @@ export function nightCard(row: MatchRow, sheet: Sheet | undefined, known: Sheet 
   if (homeScore === null) {
     const s = parseScore(row.score);
     total = gameCount(row);
-    if (s) {
+    const hasNonZero = !!s && (s[0] > 0 || s[1] > 0);
+    if (row.isHomeForfeited !== row.isAwayForfeited) {
+      // Team forfeit (e.g. "16-0 ff"): matches liveView/ScoreSheet.
+      const winner: 'h' | 'a' = row.isAwayForfeited ? 'h' : 'a';
+      [homeScore, awayScore] = hasNonZero ? s! : winner === 'h' ? [total, 0] : [0, total];
+      played = homeScore + awayScore;
+      state = 'final';
+      segments = Array.from({ length: Math.max(total, played) }, () => winner);
+    } else if (s) {
       [homeScore, awayScore] = s;
       played = s[0] + s[1];
-      state = row.isValidated || row.isLocked || (total && played >= total) ? 'final' : 'live';
-      // The real game order when VTTL has the individual results, else home wins first.
-      const order = row.games ?? '';
+      state = row.isValidated || row.isLocked || row.isHomeForfeited || (total && played >= total) ? 'final' : 'live';
+      // The real game order when VTTL has individual winners, else home wins first.
+      const order = row.games && /[ha]/.test(row.games) ? row.games : '';
       segments = Array.from({ length: Math.max(total, played, order.length) }, (_, i) =>
         order ? (order[i] === 'h' ? 'h' : order[i] === 'a' ? 'a' : '') : i < s[0] ? 'h' : i < played ? 'a' : '',
       );

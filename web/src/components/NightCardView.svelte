@@ -103,6 +103,8 @@
       <span class="chip" class:win={card.outcome === 'won'}>{card.outcome ? outcomeText[card.outcome] : 'Einde'} {card.isHome || card.neutral ? `${card.homeScore}–${card.awayScore}` : `${card.awayScore}–${card.homeScore}`}</span>
     {:else if card.state === 'bye'}
       <span class="chip">Bye</span>
+    {:else if card.state === 'withdrawn'}
+      <span class="chip" title="Algemeen forfait">AF</span>
     {:else}
       <span class="chip">{r.time || '–'}</span>
     {/if}

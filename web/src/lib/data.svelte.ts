@@ -109,11 +109,11 @@ export function mergeMatchRows(club: string | null, season: number, rows: MatchR
   else save('vl.matches.current', $state.snapshot(list));
 }
 
-/** Winner per game in VTTL order ("h", "a", "-" = not played), or null without results. */
+/** Winner per game in VTTL order ("h", "a", "-" = not played), or null without any decided game. */
 export function gameWinners(m: TeamMatch): string | null {
   const results = m.details?.results;
   if (!results?.length) return null;
-  return [...results]
+  const out = [...results]
     .sort((a, b) => a.position - b.position)
     .map((g) => {
       if (!g.isHomeForfeited && g.isAwayForfeited) return 'h';
@@ -123,6 +123,7 @@ export function gameWinners(m: TeamMatch): string | null {
       return '-';
     })
     .join('');
+  return /[ha]/.test(out) ? out : null;
 }
 
 /**
@@ -143,6 +144,8 @@ export function syncMatchRow(club: string | null, m: TeamMatch) {
     score: m.score,
     isHomeForfeited: m.isHomeForfeited,
     isAwayForfeited: m.isAwayForfeited,
+    isHomeWithdrawn: m.isHomeWithdrawn,
+    isAwayWithdrawn: m.isAwayWithdrawn,
     isValidated: m.isValidated,
     isLocked: m.isLocked,
     matchSystem,
@@ -156,6 +159,8 @@ export function syncMatchRow(club: string | null, m: TeamMatch) {
     cur.isLocked === next.isLocked &&
     cur.isHomeForfeited === next.isHomeForfeited &&
     cur.isAwayForfeited === next.isAwayForfeited &&
+    !!cur.isHomeWithdrawn === !!next.isHomeWithdrawn &&
+    !!cur.isAwayWithdrawn === !!next.isAwayWithdrawn &&
     cur.matchSystem === next.matchSystem
   ) {
     return;

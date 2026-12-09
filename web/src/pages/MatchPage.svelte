@@ -11,7 +11,7 @@
   import Icon from '../components/Icon.svelte';
   import { ws, change } from '../lib/workspace.svelte';
   import { liveView, tally, type GameView, type Person, type Side } from '../lib/live';
-  import { shortDivision } from '../lib/night';
+  import { isWithdrawn, shortDivision } from '../lib/night';
   import { canEdit } from '../lib/access';
   import { ownIsAway } from '../lib/viewer.svelte';
   import { warmPlayers } from '../lib/players.svelte';
@@ -58,11 +58,17 @@
     const s = /^\s*(\d+)\s*-\s*(\d+)/.exec(row?.score ?? '');
     return s && (s[1] !== '0' || s[2] !== '0') ? [Number(s[1]), Number(s[2])] : null;
   });
+  /** Algemeen forfait (AF): one of the teams withdrew from the division. */
+  const withdrawn = $derived(
+    row && isWithdrawn(row)
+      ? { home: !!row.isHomeWithdrawn || (!!row.isHomeForfeited && !row.isAwayForfeited), away: !!row.isAwayWithdrawn || (!!row.isAwayForfeited && !row.isHomeForfeited) }
+      : null,
+  );
   /**
    * VTTL has results, but they are not in the match yet (first visit on this device): show the
    * known score and a skeleton, not an empty match that changes a moment later.
    */
-  const pending = $derived(!!ws.loading[matchId] && !!view && !view.started && !!vttlScore);
+  const pending = $derived(!withdrawn && !!ws.loading[matchId] && !!view && !view.started && !!vttlScore);
 
   let entry = $state<number | null>(null);
   const entryGame = $derived(entry !== null && view ? view.games[entry] : null);
@@ -127,9 +133,14 @@
     <div class="banner"><Icon name="lock" />VTTL heeft deze uitslag gevalideerd. Niemand kan nog iets wijzigen.</div>
   {/if}
 
-  <ScoreHeader {sheet} {view} {flip} score={pending ? vttlScore : null} week={row?.week ?? ''} division={row?.divisionName ? shortDivision(row.divisionName) : sheet.series}
+  <ScoreHeader {sheet} {view} {flip} {withdrawn} score={pending ? vttlScore : null} week={row?.week ?? ''} division={row?.divisionName ? shortDivision(row.divisionName) : sheet.series}
     divisionHref={row?.divisionId ? urls.division(row.divisionId, row.week) : ''} />
 
+  {#if withdrawn}
+    <div class="card empty">
+      <p>Algemeen forfait — deze wedstrijd telt niet mee in de uitslag.</p>
+    </div>
+  {:else}
   <div class="match-grid">
     <div class="match-main">
       {#if pending}
@@ -176,6 +187,7 @@
       {/if}
     </div>
   </div>
+  {/if}
 
   {#if entryGame}
     <ScoreEntry

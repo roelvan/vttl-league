@@ -84,6 +84,8 @@ export interface MatchRow {
   divisionCategory: number;
   isHomeForfeited: boolean;
   isAwayForfeited: boolean;
+  isHomeWithdrawn?: boolean;
+  isAwayWithdrawn?: boolean;
   isValidated: boolean;
   isLocked: boolean;
   isBye: boolean;

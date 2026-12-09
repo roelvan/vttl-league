@@ -1,9 +1,38 @@
 import { describe, expect, it } from 'vitest';
-import { placeClass, standingOf } from './night';
-import type { RankingEntry } from './types';
+import { nightCard, placeClass, standingOf } from './night';
+import type { MatchRow, RankingEntry } from './types';
 
 const entry = (position: number, team: string, teamClub: string): RankingEntry => ({
   position, team, teamClub, played: 0, won: 0, lost: 0, draw: 0, gamesWon: 0, gamesLost: 0, setsWon: 0, setsLost: 0, points: 0,
+});
+
+const row = (over: Partial<MatchRow> = {}): MatchRow => ({
+  matchId: 'PWVLH10/021',
+  uniqueId: 1,
+  week: '10',
+  date: '2026-12-05',
+  time: '19:00',
+  venue: null,
+  homeClub: 'WVL067',
+  homeTeam: 'Mandelhoek B',
+  awayClub: 'WVL109',
+  awayTeam: 'Zandvoorde F',
+  score: '',
+  divisionId: 1,
+  divisionCategory: 37,
+  isHomeForfeited: false,
+  isAwayForfeited: false,
+  isValidated: false,
+  isLocked: false,
+  isBye: false,
+  isHome: true,
+  teamLetter: 'B',
+  divisionName: 'Afdeling 2A - Prov. West-Vl. - Heren',
+  matchType: 2,
+  matchSystem: 2,
+  divisionLevel: 9,
+  games: null,
+  ...over,
 });
 
 describe('standingOf', () => {
@@ -29,5 +58,44 @@ describe('standingOf', () => {
 describe('placeClass', () => {
   it('colours the first three places only', () => {
     expect([1, 2, 3, 4, 0].map(placeClass)).toEqual(['p1', 'p2', 'p3', '', '']);
+  });
+});
+
+describe('nightCard forfeits', () => {
+  it('fills all segments for an away forfeit with "16-0 ff" and all-dash games', () => {
+    const c = nightCard(row({ score: '16-0 ff', isAwayForfeited: true, isLocked: true, games: '----------------' }), undefined);
+    expect(c.homeScore).toBe(16);
+    expect(c.awayScore).toBe(0);
+    expect(c.played).toBe(16);
+    expect(c.state).toBe('final');
+    expect(c.outcome).toBe('won');
+    expect(c.segments).toEqual(Array(16).fill('h'));
+  });
+
+  it('treats "0-0 (af)" / withdrawn team as algemeen forfait (like a bye)', () => {
+    const c = nightCard(row({ score: '0-0 (af)', isAwayForfeited: true, isAwayWithdrawn: true, isValidated: true, games: '----------------' }), undefined);
+    expect(c.state).toBe('withdrawn');
+    expect(c.homeScore).toBeNull();
+    expect(c.awayScore).toBeNull();
+    expect(c.outcome).toBeNull();
+    expect(c.segments).toEqual([]);
+    expect(c.total).toBe(0);
+    // Also works from score text alone (cached rows without isAwayWithdrawn).
+    expect(nightCard(row({ score: '0-0 (af)', isAwayForfeited: true }), undefined).state).toBe('withdrawn');
+  });
+
+  it('scores a home forfeit as 0-total with away segments', () => {
+    const c = nightCard(row({ score: '0-16 ff', isHomeForfeited: true, isValidated: true, games: '----------------' }), undefined);
+    expect(c.homeScore).toBe(0);
+    expect(c.awayScore).toBe(16);
+    expect(c.played).toBe(16);
+    expect(c.state).toBe('final');
+    expect(c.outcome).toBe('lost');
+    expect(c.segments).toEqual(Array(16).fill('a'));
+  });
+
+  it('ignores all-dash games for a normal scored match', () => {
+    const c = nightCard(row({ score: '10-6', isValidated: true, games: '----------------' }), undefined);
+    expect(c.segments).toEqual([...Array(10).fill('h'), ...Array(6).fill('a')]);
   });
 });

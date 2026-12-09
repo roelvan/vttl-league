@@ -18,7 +18,7 @@
   import { api } from '../lib/api';
   import { data, clubName } from '../lib/data.svelte';
   import { ws, loadDay } from '../lib/workspace.svelte';
-  import { nightCard, placeClass, shortDivision } from '../lib/night';
+  import { isWithdrawn, nightCard, placeClass, shortDivision } from '../lib/night';
   import { navigate, link } from '../lib/router.svelte';
   import { urls, clubPath } from '../lib/nav';
   import { shortDate } from '../lib/format';
@@ -97,7 +97,7 @@
 
   /** A record of the match from the VTTL details: it gives the line-ups. Not stored. */
   function build(row: MatchRow, m: TeamMatch | undefined, season: number): Sheet | undefined {
-    if (!m?.details || row.isBye) return undefined;
+    if (!m?.details || row.isBye || isWithdrawn(row)) return undefined;
     try {
       const doc = fromVttl(row, season, data.categories);
       return applyOps(doc, importOps(doc, getSystem(doc.matchSystemId), m, { member: () => undefined, clubName }));

@@ -23,6 +23,7 @@ import { normClub } from './access';
 import { importOps, keyLabel, olderThanUpload } from './sheet/vttl';
 import { data, loadMembers, loadCategories, loadMatches, loadPublicMatches, mergeMatchRows, syncMatchRow, defaultCategory, clubName, memberKey } from './data.svelte';
 import { fromVttl } from './sheet/create';
+import { isWithdrawn } from './night';
 import type { Member, MatchRow } from './types';
 
 interface Batch {
@@ -330,7 +331,7 @@ export async function ensureMatch(row: MatchRow, season: number) {
   }
 }
 
-const hasResult = (row: MatchRow) => /[1-9]/.test(row.score) || !!row.games;
+const hasResult = (row: MatchRow) => /[1-9]/.test(row.score) || !!row.games || row.isHomeForfeited || row.isAwayForfeited;
 
 /** VTTL has a result, but the record on this device has no players or no set scores yet. */
 const lacksResult = (s: Sheet) =>
@@ -361,7 +362,7 @@ export async function preloadDay(rows: MatchRow[], season: number) {
   const c = ctx();
   const entries = bucket(c);
   const todo = rows.filter((row) => {
-    if (row.isBye || !hasResult(row)) return false;
+    if (row.isBye || isWithdrawn(row) || !hasResult(row)) return false;
     const e = entries[row.matchId];
     return !e || lacksResult(e.view) || behindVttl(row, e);
   });

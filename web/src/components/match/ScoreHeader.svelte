@@ -12,6 +12,7 @@
     divisionHref = '',
     score = null,
     flip = false,
+    withdrawn = null,
   }: {
     sheet: Sheet;
     view: LiveView;
@@ -23,6 +24,8 @@
     score?: [number, number] | null;
     /** The own club plays away: the away team comes first, in the home colour. */
     flip?: boolean;
+    /** Non-null for an algemeen forfait (AF): which team(s) withdrew from the division. */
+    withdrawn?: { home: boolean; away: boolean } | null;
   } = $props();
   const official = $derived(score ?? [view.homeWins, view.awayWins]);
   const wins = $derived(flip ? [official[1], official[0]] : official);
@@ -31,7 +34,19 @@
   const n = $derived(view.games.length);
   const segs = $derived(view.games.map((g) => g.winner ?? (g.state === 'live' ? 'live' : '')));
   const status = $derived(
-    sheet.vttlLocked ? 'Gevalideerd' : score ? 'Laden…' : view.complete ? 'Einde' : view.started ? 'live' : sheet.startHour ? `Om ${sheet.startHour}` : 'Nog niet begonnen',
+    withdrawn
+      ? 'AF'
+      : sheet.vttlLocked
+        ? 'Gevalideerd'
+        : score
+          ? 'Laden…'
+          : view.complete
+            ? 'Einde'
+            : view.started
+              ? 'live'
+              : sheet.startHour
+                ? `Om ${sheet.startHour}`
+                : 'Nog niet begonnen',
   );
 </script>
 
@@ -40,7 +55,7 @@
   <div class="team {place}">
     <span class="team-tag">{side === 'home' ? 'Thuis' : 'Uit'}</span>
     <div class="team-name">{sheet[side].name}</div>
-    {#if sheet[side].forfeit}<span class="team-sub">Forfait</span>{/if}
+    {#if withdrawn?.[side]}<span class="team-sub">Algemeen forfait</span>{:else if sheet[side].forfeit && !withdrawn}<span class="team-sub">Forfait</span>{/if}
   </div>
 {/snippet}
 
@@ -60,14 +75,22 @@
   </div>
   <div class="board-main">
     {@render team(sides[0], 'home')}
-    <div class="big-score" aria-label="{wins[0]} tegen {wins[1]}">
-      <span class="h">{wins[0]}</span><span class="sep">-</span><span class="a">{wins[1]}</span>
-    </div>
+    {#if withdrawn}
+      <div class="big-score" aria-label="Algemeen forfait">
+        <span class="h">–</span><span class="sep">-</span><span class="a">–</span>
+      </div>
+    {:else}
+      <div class="big-score" aria-label="{wins[0]} tegen {wins[1]}">
+        <span class="h">{wins[0]}</span><span class="sep">-</span><span class="a">{wins[1]}</span>
+      </div>
+    {/if}
     {@render team(sides[1], 'away')}
   </div>
-  <div class="race">
-    <div class="race-bar" style="grid-template-columns: repeat({n}, 1fr)">
-      {#each segs as s, i (i)}<span class="seg {tone(s, flip)}" title="Wedstrijd {i + 1}"></span>{/each}
+  {#if !withdrawn}
+    <div class="race">
+      <div class="race-bar" style="grid-template-columns: repeat({n}, 1fr)">
+        {#each segs as s, i (i)}<span class="seg {tone(s, flip)}" title="Wedstrijd {i + 1}"></span>{/each}
+      </div>
     </div>
-  </div>
+  {/if}
 </section>
