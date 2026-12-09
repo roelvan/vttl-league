@@ -68,6 +68,7 @@ describe('nightCard forfeits', () => {
     expect(c.awayScore).toBe(0);
     expect(c.played).toBe(16);
     expect(c.state).toBe('final');
+    expect(c.forfeit).toBe(true);
     expect(c.outcome).toBe('won');
     expect(c.segments).toEqual(Array(16).fill('h'));
   });
@@ -75,6 +76,7 @@ describe('nightCard forfeits', () => {
   it('treats "0-0 (af)" / withdrawn team as algemeen forfait (like a bye)', () => {
     const c = nightCard(row({ score: '0-0 (af)', isAwayForfeited: true, isAwayWithdrawn: true, isValidated: true, games: '----------------' }), undefined);
     expect(c.state).toBe('withdrawn');
+    expect(c.forfeit).toBe(false);
     expect(c.homeScore).toBeNull();
     expect(c.awayScore).toBeNull();
     expect(c.outcome).toBeNull();
@@ -90,12 +92,14 @@ describe('nightCard forfeits', () => {
     expect(c.awayScore).toBe(16);
     expect(c.played).toBe(16);
     expect(c.state).toBe('final');
+    expect(c.forfeit).toBe(true);
     expect(c.outcome).toBe('lost');
     expect(c.segments).toEqual(Array(16).fill('a'));
   });
 
   it('ignores all-dash games for a normal scored match', () => {
     const c = nightCard(row({ score: '10-6', isValidated: true, games: '----------------' }), undefined);
+    expect(c.forfeit).toBe(false);
     expect(c.segments).toEqual([...Array(10).fill('h'), ...Array(6).fill('a')]);
   });
 });

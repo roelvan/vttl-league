@@ -33,20 +33,25 @@
 
   const n = $derived(view.games.length);
   const segs = $derived(view.games.map((g) => g.winner ?? (g.state === 'live' ? 'live' : '')));
+  const forfeit = $derived(!withdrawn && (sheet.home.forfeit || sheet.away.forfeit));
   const status = $derived(
     withdrawn
       ? 'AF'
       : sheet.vttlLocked
-        ? 'Gevalideerd'
+        ? forfeit
+          ? 'FF · Gevalideerd'
+          : 'Gevalideerd'
         : score
           ? 'Laden…'
-          : view.complete
-            ? 'Einde'
-            : view.started
-              ? 'live'
-              : sheet.startHour
-                ? `Om ${sheet.startHour}`
-                : 'Nog niet begonnen',
+          : forfeit
+            ? 'FF'
+            : view.complete
+              ? 'Einde'
+              : view.started
+                ? 'live'
+                : sheet.startHour
+                  ? `Om ${sheet.startHour}`
+                  : 'Nog niet begonnen',
   );
 </script>
 

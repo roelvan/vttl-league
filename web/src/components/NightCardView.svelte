@@ -100,7 +100,7 @@
     {#if card.state === 'live'}
       <span class="chip live">Live</span>
     {:else if card.state === 'final'}
-      <span class="chip" class:win={card.outcome === 'won'}>{card.outcome ? outcomeText[card.outcome] : 'Einde'} {card.isHome || card.neutral ? `${card.homeScore}–${card.awayScore}` : `${card.awayScore}–${card.homeScore}`}</span>
+      <span class="chip" class:win={card.outcome === 'won'}>{card.outcome ? outcomeText[card.outcome] : 'Einde'} {card.isHome || card.neutral ? `${card.homeScore}–${card.awayScore}` : `${card.awayScore}–${card.homeScore}`}{card.forfeit ? ' FF' : ''}</span>
     {:else if card.state === 'bye'}
       <span class="chip">Bye</span>
     {:else if card.state === 'withdrawn'}

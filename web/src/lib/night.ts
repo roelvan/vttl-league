@@ -49,6 +49,8 @@ export interface NightCard {
   played: number;
   total: number;
   state: NightState;
+  /** Team forfeit (FF): one of the teams forfeited the match. */
+  forfeit: boolean;
   tables: string;
   /** From our point of view. */
   outcome: 'won' | 'lost' | 'draw' | null;
@@ -96,6 +98,7 @@ export function nightCard(row: MatchRow, sheet: Sheet | undefined, known: Sheet 
       played: 0,
       total: 0,
       state: row.isBye ? 'bye' : 'withdrawn',
+      forfeit: false,
       tables: '',
       outcome: null,
       live: [],
@@ -109,6 +112,7 @@ export function nightCard(row: MatchRow, sheet: Sheet | undefined, known: Sheet 
   let played = 0;
   let total = 0;
   let state: NightState = 'soon';
+  let forfeit = false;
   let tables = row.isHome || neutral ? '' : 'Uit';
   let live: TableView[] = [];
   let boxes = 0;
@@ -123,6 +127,7 @@ export function nightCard(row: MatchRow, sheet: Sheet | undefined, known: Sheet 
       played = v.games.filter((g) => g.state === 'final').length;
       segments = v.games.map((g) => (g.winner ?? (g.state === 'live' ? 'live' : '')));
       state = v.complete ? 'final' : v.started ? 'live' : 'soon';
+      forfeit = sheet.home.forfeit || sheet.away.forfeit;
       if (state === 'live') live = v.tables.filter((t) => t.current);
       boxes = v.sys.boxes;
     } catch {
@@ -139,11 +144,13 @@ export function nightCard(row: MatchRow, sheet: Sheet | undefined, known: Sheet 
       [homeScore, awayScore] = hasNonZero ? s! : winner === 'h' ? [total, 0] : [0, total];
       played = homeScore + awayScore;
       state = 'final';
+      forfeit = true;
       segments = Array.from({ length: Math.max(total, played) }, () => winner);
     } else if (s) {
       [homeScore, awayScore] = s;
       played = s[0] + s[1];
-      state = row.isValidated || row.isLocked || row.isHomeForfeited || (total && played >= total) ? 'final' : 'live';
+      forfeit = row.isHomeForfeited || row.isAwayForfeited || /\bff\b/i.test(row.score);
+      state = row.isValidated || row.isLocked || forfeit || (total && played >= total) ? 'final' : 'live';
       // The real game order when VTTL has individual winners, else home wins first.
       const order = row.games && /[ha]/.test(row.games) ? row.games : '';
       segments = Array.from({ length: Math.max(total, played, order.length) }, (_, i) =>
@@ -160,7 +167,7 @@ export function nightCard(row: MatchRow, sheet: Sheet | undefined, known: Sheet 
   const ours = row.isHome ? homeScore : awayScore;
   const theirs = row.isHome ? awayScore : homeScore;
   const outcome = !neutral && state === 'final' && ours !== null && theirs !== null ? (ours > theirs ? 'won' : ours < theirs ? 'lost' : 'draw') : null;
-  return { row, division, isHome: row.isHome, neutral, homeScore, awayScore, segments, played, total, state, tables, outcome, live, boxes, lineup: lineupOf(known) };
+  return { row, division, isHome: row.isHome, neutral, homeScore, awayScore, segments, played, total, state, forfeit, tables, outcome, live, boxes, lineup: lineupOf(known) };
 }
 
 /** The matches of a day, best team first. */
