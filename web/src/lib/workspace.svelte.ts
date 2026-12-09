@@ -21,7 +21,7 @@ import { session } from './session.svelte';
 import { publicClub } from './viewer.svelte';
 import { normClub } from './access';
 import { importOps, keyLabel, olderThanUpload } from './sheet/vttl';
-import { data, loadMembers, loadCategories, loadMatches, loadPublicMatches, mergeMatchRows, defaultCategory, clubName, memberKey } from './data.svelte';
+import { data, loadMembers, loadCategories, loadMatches, loadPublicMatches, mergeMatchRows, syncMatchRow, defaultCategory, clubName, memberKey } from './data.svelte';
 import { fromVttl } from './sheet/create';
 import type { Member, MatchRow } from './types';
 
@@ -711,6 +711,7 @@ async function doImportFromVttl(id: string, c: Ctx) {
   if (pub && !now.draft) {
     const base = $state.snapshot(now.base) as Sheet;
     if (olderThanUpload(base, m)) return;
+    syncMatchRow(pub, m);
     const ops = importOps(base, sys, m, {
       member: (club, n) => memberIn(club, base.playerCategory, n) ?? memberIn(club, def, n),
       clubName,
@@ -725,6 +726,7 @@ async function doImportFromVttl(id: string, c: Ctx) {
   const cur = now.view;
   // Data from before the last upload: the read-back of that upload is newer.
   if (olderThanUpload(cur, m)) return;
+  syncMatchRow(pub, m);
   const ops = importOps(cur, sys, m, {
     member: (club, n) => memberIn(club, cur.playerCategory, n) ?? memberIn(club, def, n),
     clubName,

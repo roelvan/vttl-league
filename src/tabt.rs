@@ -49,12 +49,14 @@ struct Entry {
     /// When VTTL gave the answer (Unix ms).
     fetched: i64,
     slot: Slot,
+    /// Previous answer (within `STALE_FOR`) to fall back to if an in-flight refresh fails.
+    fallback: Option<(i64, Arc<Node>)>,
 }
 
 impl Entry {
     fn fresh(slot: Slot) -> Self {
         let t = now_ms();
-        Self { checked: t, fetched: t, slot }
+        Self { checked: t, fetched: t, slot, fallback: None }
     }
 }
 
@@ -385,11 +387,20 @@ impl Tabt {
     }
 
     async fn call(&self, creds: Option<&Creds>, element: &str, fields: &[(&str, String)], ttl: Duration) -> Result<Arc<Node>> {
-        self.call_at(creds, element, fields, ttl).await.map(|(_, n)| n)
+        self.call_at(creds, element, fields, ttl, true).await.map(|(_, n)| n)
+    }
+
+    /// As `call`, but waits for VTTL when the TTL has expired instead of returning stale data.
+    /// Falls back to a stale cached answer (within `STALE_FOR`) only if VTTL fails.
+    async fn call_or_stale(&self, creds: Option<&Creds>, element: &str, fields: &[(&str, String)], ttl: Duration) -> Result<Arc<Node>> {
+        self.call_at(creds, element, fields, ttl, false).await.map(|(_, n)| n)
     }
 
     /// As `call`, with the time (Unix ms) at which VTTL gave the answer.
-    async fn call_at(&self, creds: Option<&Creds>, element: &str, fields: &[(&str, String)], ttl: Duration) -> Result<(i64, Arc<Node>)> {
+    /// When `swr` is true, an expired answer (within `STALE_FOR`) is returned at once while a
+    /// background task refreshes it. When `swr` is false, callers wait for the fresh answer and
+    /// fall back to the stale copy only if VTTL fails.
+    async fn call_at(&self, creds: Option<&Creds>, element: &str, fields: &[(&str, String)], ttl: Duration, swr: bool) -> Result<(i64, Arc<Node>)> {
         let inner = fields_xml(fields);
         if ttl.is_zero() {
             return self.inner.fetch(creds, element, &inner).await.map(|n| (now_ms(), Arc::new(n)));
@@ -397,20 +408,20 @@ impl Tabt {
         let key = format!("{element}|{inner}");
         self.warm(&key);
         enum Plan {
-            Use(Slot, i64),
+            Use(Slot, i64, Option<(i64, Arc<Node>)>),
             /// Serve this stale value and refresh in the background.
             Stale(Arc<Node>, i64),
         }
         let plan = {
             let mut cache = self.inner.cache.lock().unwrap();
             match cache.get(&key) {
-                Some(e) if age(e.checked) < ttl => Plan::Use(e.slot.clone(), e.fetched),
-                Some(e) if age(e.fetched) < STALE_FOR && matches!(e.slot.get(), Some(Ok(_))) => {
+                Some(e) if age(e.checked) < ttl => Plan::Use(e.slot.clone(), e.fetched, e.fallback.clone()),
+                Some(e) if swr && age(e.fetched) < STALE_FOR && matches!(e.slot.get(), Some(Ok(_))) => {
                     let old = e.slot.get().unwrap().as_ref().unwrap().clone();
                     let fetched = e.fetched;
                     // Keep serving the old value as fresh while one background task refreshes it.
                     let kept = ready(old.clone());
-                    cache.insert(key.clone(), Entry { checked: now_ms(), fetched, slot: kept.clone() });
+                    cache.insert(key.clone(), Entry { checked: now_ms(), fetched, slot: kept.clone(), fallback: None });
                     let this = self.clone();
                     let creds = creds.cloned();
                     let (k, el, inn) = (key.clone(), element.to_string(), inner.clone());
@@ -429,29 +440,62 @@ impl Tabt {
                     });
                     Plan::Stale(old, fetched)
                 }
-                _ => {
+                existing => {
+                    let fallback = if !swr {
+                        existing.and_then(|e| {
+                            (age(e.fetched) < STALE_FOR)
+                                .then(|| e.slot.get().and_then(|r| r.as_ref().ok()).map(|n| (e.fetched, n.clone())))
+                                .flatten()
+                        })
+                    } else {
+                        None
+                    };
                     let s: Slot = Arc::new(OnceCell::new());
-                    cache.insert(key.clone(), Entry::fresh(s.clone()));
-                    Plan::Use(s, now_ms())
+                    let t = now_ms();
+                    cache.insert(key.clone(), Entry { checked: t, fetched: t, slot: s.clone(), fallback: fallback.clone() });
+                    Plan::Use(s, t, fallback)
                 }
             }
         };
-        let (slot, fetched) = match plan {
+        let (slot, fetched, fallback) = match plan {
             Plan::Stale(old, fetched) => return Ok((fetched, old)),
-            Plan::Use(s, fetched) => (s, fetched),
+            Plan::Use(s, fetched, fb) => (s, fetched, fb),
         };
         let r = slot
             .get_or_init(|| async { self.inner.fetch_keep(creds, element, &inner, &key).await.map(Arc::new).map_err(|e| e.to_string()) })
             .await
             .clone();
-        if r.is_err() {
-            // Do not keep errors: the next request tries again.
-            let mut cache = self.inner.cache.lock().unwrap();
-            if cache.get(&key).is_some_and(|e| Arc::ptr_eq(&e.slot, &slot)) {
-                cache.remove(&key);
+        match r {
+            Ok(n) => {
+                if fallback.is_some() {
+                    let mut cache = self.inner.cache.lock().unwrap();
+                    if let Some(e) = cache.get_mut(&key)
+                        && Arc::ptr_eq(&e.slot, &slot)
+                    {
+                        e.fallback = None;
+                    }
+                }
+                Ok((fetched, n))
+            }
+            Err(err) => {
+                let mut cache = self.inner.cache.lock().unwrap();
+                if cache.get(&key).is_some_and(|e| Arc::ptr_eq(&e.slot, &slot)) {
+                    if let Some((old_at, ref old)) = fallback {
+                        // Restore the stale answer as expired so the next caller retries VTTL.
+                        cache.insert(key, Entry { checked: old_at, fetched: old_at, slot: ready(old.clone()), fallback: None });
+                    } else {
+                        cache.remove(&key);
+                    }
+                }
+                drop(cache);
+                if let Some((old_at, old)) = fallback {
+                    tracing::warn!("refresh of {element} failed ({err}); serving stale cache");
+                    Ok((old_at, old))
+                } else {
+                    Err(anyhow!(err))
+                }
             }
         }
-        r.map(|n| (fetched, n)).map_err(|e| anyhow!(e))
     }
 
     /// Asks VTTL now, whatever the cache has, and keeps the answer (the poller).
@@ -471,7 +515,7 @@ impl Tabt {
         let e = cache.get(&key)?;
         match e.slot.get() {
             Some(Ok(n)) => Some((e.fetched, n.clone())),
-            _ => None,
+            _ => e.fallback.clone(),
         }
     }
 
@@ -483,7 +527,7 @@ impl Tabt {
         }
         let Some((at, body)) = store.load(key) else { return };
         let Ok(node) = xml::soap_body(&body) else { return };
-        let e = Entry { checked: at, fetched: at, slot: ready(Arc::new(node)) };
+        let e = Entry { checked: at, fetched: at, slot: ready(Arc::new(node)), fallback: None };
         self.inner.cache.lock().unwrap().entry(key.to_string()).or_insert(e);
     }
 
@@ -620,7 +664,7 @@ impl Tabt {
     /// The season answer is large, so it is refreshed seldom. On a match day the poller asks
     /// for the matches of that day only (`refresh_day`): those newer answers go on top here.
     pub async fn club_matches(&self, c: Option<&Creds>, season: i64, club: &str) -> Result<Vec<TeamMatch>> {
-        let (at, r) = self.call_at(c, "GetMatchesRequest", &season_fields(club, season), TTL_SEASON).await?;
+        let (at, r) = self.call_at(c, "GetMatchesRequest", &season_fields(club, season), TTL_SEASON, false).await?;
         Ok(self.with_days(at, &r, season, club))
     }
 
@@ -707,7 +751,7 @@ impl Tabt {
     /// The matches of a division in one week, with details.
     pub async fn division_week(&self, c: Option<&Creds>, season: i64, division: i64, week: &str) -> Result<Vec<TeamMatch>> {
         let r = self
-            .call(
+            .call_or_stale(
                 c,
                 "GetMatchesRequest",
                 &[("DivisionId", division.to_string()), ("Season", season.to_string()), ("WeekName", week.into()), ("WithDetails", "true".into())],
@@ -720,7 +764,7 @@ impl Tabt {
     /// The standings of a division, not older than `ttl`. A division id is of one season, so
     /// there is no season here.
     pub async fn division_ranking(&self, c: Option<&Creds>, division: i64, ttl: Duration) -> Result<Vec<RankingEntry>> {
-        let r = self.call(c, "GetDivisionRankingRequest", &[("DivisionId", division.to_string())], ttl).await?;
+        let r = self.call_or_stale(c, "GetDivisionRankingRequest", &[("DivisionId", division.to_string())], ttl).await?;
         Ok(r.children("RankingEntries")
             .map(|e| RankingEntry {
                 position: e.i("Position"),
@@ -742,7 +786,7 @@ impl Tabt {
     /// One match. `fresh` skips the cache (the read-back after an upload).
     pub async fn team_match(&self, c: &Creds, season: i64, club: &str, match_id: &str, fresh: bool) -> Result<Option<TeamMatch>> {
         let r = self
-            .call(
+            .call_or_stale(
                 Some(c),
                 "GetMatchesRequest",
                 &[
@@ -788,7 +832,7 @@ impl Tabt {
     /// One player with the ELO points and the results of the current season. VTTL gives
     /// this without a login too (checked on 2026-11-16).
     pub async fn player(&self, c: Option<&Creds>, unique_index: i64) -> Result<Option<PlayerInfo>> {
-        let (at, r) = self.call_at(c, "GetMembersRequest", &player_fields(unique_index), TTL_PLAYER).await?;
+        let (at, r) = self.call_at(c, "GetMembersRequest", &player_fields(unique_index), TTL_PLAYER, true).await?;
         Ok(r.children("MemberEntries").next().map(|m| player_info(m, at)))
     }
 
@@ -1142,6 +1186,58 @@ mod tests {
         let t = Tabt::new(url.clone(), Some(db.clone()));
         assert_eq!(t.call(None, "X", &[("Club", "WVL154".into())], ttl).await.unwrap().i("V"), 2);
         assert_eq!(hits.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn call_or_stale_waits_for_fresh_and_falls_back_on_error() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        let hits = Arc::new(AtomicUsize::new(0));
+        let fail = Arc::new(AtomicBool::new(false));
+        let (h, f) = (hits.clone(), fail.clone());
+        let app = axum::Router::new().route(
+            "/",
+            axum::routing::post(move || {
+                let h = h.clone();
+                let f = f.clone();
+                async move {
+                    tokio::time::sleep(Duration::from_millis(30)).await;
+                    if f.load(Ordering::SeqCst) {
+                        return (axum::http::StatusCode::BAD_GATEWAY, "down".to_string());
+                    }
+                    let n = h.fetch_add(1, Ordering::SeqCst) + 1;
+                    (axum::http::StatusCode::OK, format!("<Envelope><Body><R><V>{n}</V></R></Body></Envelope>"))
+                }
+            }),
+        );
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+
+        let db: Arc<dyn Store> = Arc::new(crate::db::memory());
+        let ttl = Duration::from_millis(100);
+        let fields = [("Club", "WVL094".into())];
+        let t = Tabt::new(url.clone(), Some(db.clone()));
+        assert_eq!(t.call_or_stale(None, "X", &fields, ttl).await.unwrap().i("V"), 1);
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+
+        // After TTL expiry (including after a restart), callers wait for VTTL and coalesce.
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        let t = Tabt::new(url.clone(), Some(db.clone()));
+        let r = futures_util::future::join_all((0..5).map(|_| t.call_or_stale(None, "X", &fields, ttl))).await;
+        assert!(r.iter().all(|n| n.as_ref().unwrap().i("V") == 2));
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+
+        // If VTTL fails after expiry, callers get the stale copy instead of an error...
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        fail.store(true, Ordering::SeqCst);
+        let r = futures_util::future::join_all((0..5).map(|_| t.call_or_stale(None, "X", &fields, ttl))).await;
+        assert!(r.iter().all(|n| n.as_ref().unwrap().i("V") == 2));
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+
+        // ...and the next call retries VTTL once it recovers.
+        fail.store(false, Ordering::SeqCst);
+        assert_eq!(t.call_or_stale(None, "X", &fields, ttl).await.unwrap().i("V"), 3);
+        assert_eq!(hits.load(Ordering::SeqCst), 3);
     }
 
     /// A fake TabT endpoint for matches: the day request has the score, the season request not.

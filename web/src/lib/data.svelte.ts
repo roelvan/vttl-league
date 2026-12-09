@@ -2,7 +2,7 @@
 // working (and validating) when the hall WiFi drops.
 
 import { api } from './api';
-import type { Club, MatchList, MatchRow, Member, PlayerCategory, RankingEntry } from './types';
+import type { Club, MatchList, MatchRow, Member, PlayerCategory, RankingEntry, TeamMatch } from './types';
 import { menCategory } from './sheet/create';
 
 function load<T>(key: string): T | undefined {
@@ -105,6 +105,62 @@ export function mergeMatchRows(club: string | null, season: number, rows: MatchR
     if (i >= 0) list.matches[i] = r;
     else list.matches.push(r);
   }
+  if (club) save('vl.public', { club, list: $state.snapshot(list) });
+  else save('vl.matches.current', $state.snapshot(list));
+}
+
+/** Winner per game in VTTL order ("h", "a", "-" = not played), or null without results. */
+export function gameWinners(m: TeamMatch): string | null {
+  const results = m.details?.results;
+  if (!results?.length) return null;
+  return [...results]
+    .sort((a, b) => a.position - b.position)
+    .map((g) => {
+      if (!g.isHomeForfeited && g.isAwayForfeited) return 'h';
+      if (g.isHomeForfeited && !g.isAwayForfeited) return 'a';
+      if (g.homeSets > g.awaySets) return 'h';
+      if (g.awaySets > g.homeSets) return 'a';
+      return '-';
+    })
+    .join('');
+}
+
+/**
+ * Updates one row in the club's match list from a `TeamMatch` answer (for example when opening a
+ * match), so the sidebar stays in sync with the open match.
+ */
+export function syncMatchRow(club: string | null, m: TeamMatch) {
+  const list = club ? data.publicMatches[club] : data.matches;
+  if (!list) return;
+  const i = list.matches.findIndex((r) => r.matchId === m.matchId);
+  if (i < 0) return;
+  const cur = list.matches[i];
+  const games = gameWinners(m);
+  const matchSystem = m.details?.matchSystem || cur.matchSystem;
+  const next: MatchRow = {
+    ...cur,
+    uniqueId: m.uniqueId,
+    score: m.score,
+    isHomeForfeited: m.isHomeForfeited,
+    isAwayForfeited: m.isAwayForfeited,
+    isValidated: m.isValidated,
+    isLocked: m.isLocked,
+    matchSystem,
+    games,
+  };
+  if (
+    cur.uniqueId === next.uniqueId &&
+    cur.score === next.score &&
+    (cur.games ?? null) === (next.games ?? null) &&
+    cur.isValidated === next.isValidated &&
+    cur.isLocked === next.isLocked &&
+    cur.isHomeForfeited === next.isHomeForfeited &&
+    cur.isAwayForfeited === next.isAwayForfeited &&
+    cur.matchSystem === next.matchSystem
+  ) {
+    return;
+  }
+  list.matches[i] = next;
   if (club) save('vl.public', { club, list: $state.snapshot(list) });
   else save('vl.matches.current', $state.snapshot(list));
 }
