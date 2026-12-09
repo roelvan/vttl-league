@@ -91,7 +91,7 @@
     {/if}
     {@render team(sides[1], 'away')}
   </div>
-  {#if !withdrawn}
+  {#if !withdrawn && !forfeit}
     <div class="race">
       <div class="race-bar" style="grid-template-columns: repeat({n}, 1fr)">
         {#each segs as s, i (i)}<span class="seg {tone(s, flip)}" title="Wedstrijd {i + 1}"></span>{/each}

@@ -62,15 +62,17 @@ describe('placeClass', () => {
 });
 
 describe('nightCard forfeits', () => {
-  it('fills all segments for an away forfeit with "16-0 ff" and all-dash games', () => {
+  it('scores an away forfeit ("16-0 ff") without individual segments or lineup', () => {
     const c = nightCard(row({ score: '16-0 ff', isAwayForfeited: true, isLocked: true, games: '----------------' }), undefined);
     expect(c.homeScore).toBe(16);
     expect(c.awayScore).toBe(0);
-    expect(c.played).toBe(16);
+    expect(c.played).toBe(0);
+    expect(c.total).toBe(0);
     expect(c.state).toBe('final');
     expect(c.forfeit).toBe(true);
     expect(c.outcome).toBe('won');
-    expect(c.segments).toEqual(Array(16).fill('h'));
+    expect(c.segments).toEqual([]);
+    expect(c.lineup).toBeNull();
   });
 
   it('treats "0-0 (af)" / withdrawn team as algemeen forfait (like a bye)', () => {
@@ -86,15 +88,16 @@ describe('nightCard forfeits', () => {
     expect(nightCard(row({ score: '0-0 (af)', isAwayForfeited: true }), undefined).state).toBe('withdrawn');
   });
 
-  it('scores a home forfeit as 0-total with away segments', () => {
+  it('scores a home forfeit as 0-total without segments', () => {
     const c = nightCard(row({ score: '0-16 ff', isHomeForfeited: true, isValidated: true, games: '----------------' }), undefined);
     expect(c.homeScore).toBe(0);
     expect(c.awayScore).toBe(16);
-    expect(c.played).toBe(16);
+    expect(c.played).toBe(0);
+    expect(c.total).toBe(0);
     expect(c.state).toBe('final');
     expect(c.forfeit).toBe(true);
     expect(c.outcome).toBe('lost');
-    expect(c.segments).toEqual(Array(16).fill('a'));
+    expect(c.segments).toEqual([]);
   });
 
   it('ignores all-dash games for a normal scored match', () => {

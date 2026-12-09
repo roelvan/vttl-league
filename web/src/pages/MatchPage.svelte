@@ -64,6 +64,7 @@
       ? { home: !!row.isHomeWithdrawn || (!!row.isHomeForfeited && !row.isAwayForfeited), away: !!row.isAwayWithdrawn || (!!row.isAwayForfeited && !row.isHomeForfeited) }
       : null,
   );
+  const forfeit = $derived(!withdrawn && !!sheet && (sheet.home.forfeit || sheet.away.forfeit));
   /**
    * VTTL has results, but they are not in the match yet (first visit on this device): show the
    * known score and a skeleton, not an empty match that changes a moment later.
@@ -139,6 +140,24 @@
   {#if withdrawn}
     <div class="card empty">
       <p>Algemeen forfait — deze wedstrijd telt niet mee in de uitslag.</p>
+    </div>
+  {:else if forfeit}
+    <div class="match-grid">
+      <div class="match-main">
+        <div class="card empty">
+          <p>Forfait — geen individuele wedstrijden gespeeld.</p>
+        </div>
+      </div>
+      <div class="match-aside">
+        <MatchDetails {sheet} {view} onaction={canPrint ? onaction : undefined} canUpload={editable} division={row?.divisionName ?? ''} />
+        {#if editable}
+          <a class="card prep" href={urls.lineup(matchId)} onclick={link}>
+            <span><span class="t">Opstelling en scoreborden</span><p>Forfait wijzigen of ongedaan maken.</p></span>
+            <span class="spacer"></span>
+            <Icon name="chevron" />
+          </a>
+        {/if}
+      </div>
     </div>
   {:else}
   <div class="match-grid">

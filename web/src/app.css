@@ -426,7 +426,7 @@ button.rank:hover { color: var(--fg); border-color: var(--faint); }
 .night-list { display: grid; gap: 10px; }
 .tm { position: relative; container-type: inline-size; display: grid; gap: 10px; padding: 14px 16px; border-radius: var(--r); border: 1px solid var(--line); background: var(--surface); text-decoration: none; color: inherit; }
 .tm:not(.static):hover { border-color: var(--faint); }
-.tm.static { cursor: default; }
+.tm.static { cursor: not-allowed; }
 .tm.current { border-color: var(--sel); }
 /* The link of the card: over the full card, under the player buttons of the line-ups. */
 .tm-open { position: absolute; inset: 0; border-radius: inherit; }

@@ -9,7 +9,7 @@
   import LineupDuels from './LineupDuels.svelte';
   import Icon from './Icon.svelte';
   import { whoOf, type Who } from './match/PlayerPopover.svelte';
-  import { ownIsAway, tone } from '../lib/viewer.svelte';
+  import { isPublic, ownIsAway, tone } from '../lib/viewer.svelte';
   import { shortDate } from '../lib/format';
 
   let {
@@ -79,7 +79,10 @@
   const label = $derived(
     `${teams[0].name} tegen ${teams[1].name}${hasScore ? `, ${teams[0].score}–${teams[1].score}` : ''}${card.state === 'live' ? ', bezig' : ''}`,
   );
-  const clickable = $derived(card.state !== 'withdrawn');
+  /** AF is never clickable; FF is only clickable for an editable own home match (to edit/upload). */
+  const clickable = $derived(
+    card.state !== 'withdrawn' && (!card.forfeit || (!isPublic() && card.isHome && !card.neutral && !r.isValidated && !r.isLocked)),
+  );
   const who = (o: number) => (o === 1 ? 'thuis' : o === 2 ? 'bezoekers' : 'scheidsrechter');
 </script>
 
@@ -103,7 +106,7 @@
     {#if card.state === 'live'}
       <span class="chip live">Live</span>
     {:else if card.state === 'final'}
-      <span class="chip" class:win={card.outcome === 'won'}>{card.outcome ? outcomeText[card.outcome] : 'Einde'} {card.isHome || card.neutral ? `${card.homeScore}–${card.awayScore}` : `${card.awayScore}–${card.homeScore}`}{card.forfeit ? ' FF' : ''}</span>
+      <span class="chip" class:win={card.outcome === 'won'}>{card.forfeit ? 'FF' : card.outcome ? outcomeText[card.outcome] : 'Einde'} {card.isHome || card.neutral ? `${card.homeScore}–${card.awayScore}` : `${card.awayScore}–${card.homeScore}`}</span>
     {:else if card.state === 'bye'}
       <span class="chip">Bye</span>
     {:else if card.state === 'withdrawn'}

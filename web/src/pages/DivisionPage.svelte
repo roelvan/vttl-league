@@ -97,7 +97,7 @@
 
   /** A record of the match from the VTTL details: it gives the line-ups. Not stored. */
   function build(row: MatchRow, m: TeamMatch | undefined, season: number): Sheet | undefined {
-    if (!m?.details || row.isBye || isWithdrawn(row)) return undefined;
+    if (!m?.details || row.isBye || isWithdrawn(row) || row.isHomeForfeited || row.isAwayForfeited) return undefined;
     try {
       const doc = fromVttl(row, season, data.categories);
       return applyOps(doc, importOps(doc, getSystem(doc.matchSystemId), m, { member: () => undefined, clubName }));

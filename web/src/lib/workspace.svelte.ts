@@ -362,7 +362,7 @@ export async function preloadDay(rows: MatchRow[], season: number) {
   const c = ctx();
   const entries = bucket(c);
   const todo = rows.filter((row) => {
-    if (row.isBye || isWithdrawn(row) || !hasResult(row)) return false;
+    if (row.isBye || isWithdrawn(row) || row.isHomeForfeited || row.isAwayForfeited || !hasResult(row)) return false;
     const e = entries[row.matchId];
     return !e || lacksResult(e.view) || behindVttl(row, e);
   });
