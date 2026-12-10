@@ -7,10 +7,10 @@
   import { change } from '../../lib/workspace.svelte';
   import Icon from '../Icon.svelte';
   import { titleCase } from '../../lib/format';
+  import { lineupOps } from '../../lib/sheet/lineup';
   import type { Sheet } from '../../lib/sheet/types';
   import type { MatchSystem } from '../../lib/sheet/systems';
   import type { Member } from '../../lib/types';
-  import type { Op } from '../../lib/sheet/ops';
 
   let { id, sheet, sys, side, step, editable }: { id: string; sheet: Sheet; sys: MatchSystem; side: 'home' | 'away'; step: number; editable: boolean } = $props();
 
@@ -32,7 +32,6 @@
     });
   });
 
-  const memberName = (m: Member) => `${m.lastName.toUpperCase()} ${titleCase(m.firstName)}`;
   const singles = $derived(sys.slots.flatMap((s, i) => (s.kind === 'single' ? [{ slot: i, player: s.player }] : [])));
   const count = $derived(singles.length);
   const picked = $derived(team.players.slice(0, count).map((p) => p.computerNumber).filter(Boolean));
@@ -63,24 +62,7 @@
   function write(nums: string[], cap = captain) {
     const ms = nums.map(memberOf).filter((m): m is Member => !!m);
     // Players that are not in the list (typed before, or from VTTL) drop out.
-    const ops: Op[] = [];
-    singles.forEach(({ player }, i) => {
-      const m = ms[i];
-      ops.push({
-        p: [side, 'players', player],
-        v: m
-          ? { name: memberName(m), computerNumber: String(m.uniqueIndex), index: String(m.rankingIndex), ranking: m.ranking, position: String(m.position), captain: String(m.uniqueIndex) === cap }
-          : { name: '', computerNumber: '', index: '', ranking: '', position: '', captain: false },
-      });
-    });
-    const cm = ms.find((m) => String(m.uniqueIndex) === cap);
-    ops.push({
-      p: [side === 'home' ? 'homeCaptain' : 'awayCaptain'],
-      v: cm
-        ? { name: memberName(cm), computerNumber: cap, clubId: team.clubId, clubName: clubName(team.clubId) }
-        : { name: '', computerNumber: '', clubId: '', clubName: '' },
-    });
-    change(id, ops);
+    change(id, lineupOps(sheet, sys, side, ms, cap, clubName(team.clubId)));
   }
 
   function toggle(m: Member) {
