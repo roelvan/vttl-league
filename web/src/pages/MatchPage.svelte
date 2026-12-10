@@ -4,6 +4,7 @@
   import TableCard from '../components/match/TableCard.svelte';
   import MatchOrder from '../components/match/MatchOrder.svelte';
   import PlayersTally from '../components/match/PlayersTally.svelte';
+  import MatchAwards, { type AwardSelection } from '../components/match/MatchAwards.svelte';
   import PlayerPopover, { whoOf } from '../components/match/PlayerPopover.svelte';
   import MatchDetails from '../components/match/MatchDetails.svelte';
   import ScoreEntry from '../components/match/ScoreEntry.svelte';
@@ -82,25 +83,38 @@
   let pinned = $state<string | null>(null);
   /** Key of the row under the pointer: its games stand out, the others are dimmed. */
   let hovered = $state<string | null>(null);
+  /** Award or MVP clicked / hovered in the Hoogtepunten card. */
+  let awardPinned = $state<AwardSelection | null>(null);
+  let awardHovered = $state<AwardSelection | null>(null);
   function gamesOf(keys: string[]): Set<number> | null {
     if (!keys.length || !sheet || !view) return null;
     const rows = [...tally(sheet, view, 'home'), ...tally(sheet, view, 'away')].filter((r) => keys.includes(r.key));
     return new Set(rows.flatMap((r) => r.games));
   }
-  const only = $derived(gamesOf(pinned ? [pinned] : []));
-  const focus = $derived(hovered ? gamesOf([hovered]) : null);
-  /** The decided games of the row under the pointer: won or lost by its side. */
+  const only = $derived(pinned ? gamesOf([pinned]) : awardPinned ? new Set(awardPinned.games) : null);
+  const focus = $derived(hovered ? gamesOf([hovered]) : awardHovered ? new Set(awardHovered.games) : null);
+  /** The decided games of the row or award under the pointer: won or lost by its side. */
   const marks = $derived.by(() => {
-    if (!hovered || !focus || !view) return null;
-    const mine = hovered.startsWith('home') ? 'h' : 'a';
+    if (!focus || !view) return null;
+    const side = hovered ? (hovered.startsWith('home') ? 'h' : 'a') : awardHovered?.side ? (awardHovered.side === 'home' ? 'h' : 'a') : null;
+    if (!side) return null;
     const m: Record<number, 'w' | 'l'> = {};
-    for (const g of view.games) if (focus.has(g.index) && g.winner) m[g.index] = g.winner === mine ? 'w' : 'l';
+    for (const g of view.games) if (focus.has(g.index) && g.winner) m[g.index] = g.winner === side ? 'w' : 'l';
     return m;
+  });
+  function pickAward(sel: AwardSelection | null) {
+    awardPinned = sel;
+    if (sel) pinned = null;
+  }
+  $effect(() => {
+    if (pinned) awardPinned = null;
   });
   $effect(() => {
     void matchId;
     pinned = null;
     hovered = null;
+    awardPinned = null;
+    awardHovered = null;
   });
 
   /** The player widget: one for the page, opened from the Spelers card and from the game tiles. */
@@ -191,11 +205,12 @@
         </section>
       {/if}
 
-      <MatchOrder {view} {flip} loading={pending} live={liveGames} {timeoutsUsed} {only} {focus} {marks} onclearfocus={() => (pinned = null)} onopen={(g) => (entry = g.index)} oninfo={showInfo} />
+      <MatchOrder {view} {flip} loading={pending} live={liveGames} {timeoutsUsed} {only} {focus} {marks} onclearfocus={() => ((pinned = null), (awardPinned = null))} onopen={(g) => (entry = g.index)} oninfo={showInfo} />
     </div>
 
     <div class="match-aside">
       <PlayersTally {sheet} {view} {flip} bind:pinned onhover={(r) => (hovered = r?.key ?? null)} oninfo={showInfo} />
+      <MatchAwards {sheet} {view} {flip} pinnedId={awardPinned?.id ?? null} onpick={pickAward} onhover={(a) => (awardHovered = a)} oninfo={showInfo} />
       <MatchDetails {sheet} {view} onaction={canPrint ? onaction : undefined} canUpload={editable} division={row?.divisionName ?? ''} />
       {#if editable}
         <a class="card prep" href={urls.lineup(matchId)} onclick={link}>
