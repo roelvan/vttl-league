@@ -853,7 +853,7 @@ export function matchAwards(sheet: Sheet, view: LiveView): MatchAwardsData | nul
       title: 'Nagelbijter',
       winner: `${shortWhoText(t.game[t.winner].people)} – ${shortWhoText(t.game[loser].people)}`,
       detail: t.fullDist
-        ? `${t.score} · ${t.totalPts} ptn (${t.deciderScore} in ${setCount * 2 - 1}e)`
+        ? `${t.score} · ${t.totalPts} ptn (${t.deciderScore} in de belle)`
         : `${t.score} · ${t.totalPts} ptn (verschil ${t.ptDiff})`,
       side: null,
       games: [t.game.index],
@@ -899,7 +899,7 @@ export function matchAwards(sheet: Sheet, view: LiveView): MatchAwardsData | nul
         icon: 'heart-crack',
         title: 'Pechvogel',
         winner: p.person.full,
-        detail: `${p.decidersLost}× verloren in de beslissende set`,
+        detail: `${p.decidersLost}× verloren in de belle`,
         side: p.side,
         games: p.deciderLossGames,
         person: p.person,
@@ -918,7 +918,7 @@ export function matchAwards(sheet: Sheet, view: LiveView): MatchAwardsData | nul
       icon: 'shield',
       title: 'Stalen zenuwen',
       winner: p.person.full,
-      detail: `${p.tightWon}/${p.tightWon + p.tightLost} in nipte sets`,
+      detail: `Won ${p.tightWon} van ${p.tightWon + p.tightLost} sets met 2 ptn verschil`,
       side: p.side,
       games: p.tightGames,
       person: p.person,
