@@ -1,5 +1,5 @@
 /* Interclub Live. Tokens and components from the design handoff (interclub-live.html).
-   Phone = one column + bottom nav. Desktop (>= 1100px) = club night sidebar | match | aside. */
+   Phone = one column + bottom nav. Desktop (>= 1100px) = match strips above the top bar, then match | aside. */
 @import '@fontsource-variable/geist';
 
 /* ------------------------------------------------------------------ tokens */
@@ -160,6 +160,8 @@ button.chip { cursor: pointer; }
 .filters { display: flex; gap: 6px; flex-wrap: wrap; }
 
 .banner { display: flex; gap: 10px; align-items: center; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--line); font-size: 15px; }
+/* As wide as its text, at the start of the row; a long text still wraps. */
+.banner.fit { justify-self: start; }
 .banner.warn { border-color: color-mix(in srgb, var(--warn) 45%, transparent); color: var(--warn); }
 .banner.live { border-color: color-mix(in srgb, var(--live) 45%, transparent); color: var(--live); }
 .banner svg { width: 20px; height: 20px; flex: none; }
@@ -192,7 +194,6 @@ details.banner > .errors { margin: 8px 0 0; padding-left: 34px; }
 .vttl-logo.on-light { display: none !important; }
 :root[data-theme='light'] .vttl-logo.on-light { display: block !important; }
 :root[data-theme='light'] .vttl-logo.on-dark { display: none !important; }
-/* Same height (44px) and gap below (12px) as the date row of the sidebar, so the first cards line up. */
 .match-tabs { display: flex; gap: 4px; padding: 3px; height: 44px; margin-bottom: -4px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); justify-self: start; }
 .match-tabs a { display: flex; align-items: center; text-decoration: none; color: var(--muted); font-weight: 600; padding: 0 16px; border-radius: 8px; }
 .match-tabs a[aria-current='page'] { color: var(--fg); background: var(--surface-2); }
@@ -206,6 +207,52 @@ details.banner > .errors { margin: 8px 0 0; padding-left: 34px; }
 .loading { display: grid; place-items: center; padding: 8px; }
 .loading .spinner { width: 28px; height: 28px; border-width: 3px; border-top-color: var(--fg); }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+/* ------------------------------------------------------------------ match strip */
+/* Above the top bar of an open match: one row of tiny match cards, one per match. A switch
+   picks the list: the club night or the division. The padding of the strip also holds the
+   status dot, which sits 4px outside its card. */
+.strips {
+  display: flex; align-items: center; margin-top: env(safe-area-inset-top, 0px); border-bottom: 1px solid var(--line);
+  padding: 0 env(safe-area-inset-right, 0px) 0 max(16px, env(safe-area-inset-left, 0px));
+}
+.strip {
+  position: relative; display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; min-height: 64px;
+  overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; padding: 8px 16px 8px 0;
+}
+.strip::-webkit-scrollbar { display: none; }
+.strip-msg { margin: 0; font-size: 13px; color: var(--muted); }
+/* The two choices, one above the other: as high as a card. */
+.strip-switch { display: grid; flex: none; height: 48px; margin-right: 8px; border: 1px solid var(--line); border-radius: var(--r-sm); overflow: hidden; }
+.strip-switch button { border: 0; padding: 0 10px; background: transparent; font: 600 12px/1 var(--font); color: var(--muted); cursor: pointer; }
+.strip-switch button[aria-pressed='true'] { background: var(--surface-2); color: var(--fg); }
+.strip-switch button:focus-visible { outline-offset: -2px; }
+/* An empty card while the matches load: the same size as a card. */
+.ms.sk { border-color: transparent; }
+.ms {
+  position: relative; display: flex; align-items: center; gap: 10px; flex: none; justify-content: space-between; width: 104px; min-height: 48px; padding: 6px 10px;
+  border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface);
+  font: 500 13px/1 var(--font); color: var(--muted); text-decoration: none; white-space: nowrap;
+}
+a.ms:hover { border-color: var(--faint); }
+.ms.current { border-color: var(--sel); box-shadow: inset 0 0 0 1px var(--sel); }
+.ms-col { display: grid; gap: 6px; min-width: 0; }
+.ms-score, .ms-note { flex: none; }
+.ms-col > span { overflow: hidden; text-overflow: ellipsis; }
+.ms .own { font-weight: 700; color: var(--fg); }
+/* Two other clubs: no own team, thus both names are bright. */
+.ms.neutral .ms-col:first-of-type { color: var(--fg); }
+/* Not started: 0 and 0, and all text is dim. */
+.ms.soon .own, .ms.soon .ms-score, .ms.soon.neutral .ms-col:first-of-type { color: var(--muted); }
+.ms.soon .ms-score { font-weight: 500; }
+.ms-score { text-align: right; font-weight: 700; color: var(--fg); font-variant-numeric: tabular-nums; }
+.ms-score .lo { font-weight: 500; color: var(--muted); }
+.ms.live .ms-score { color: var(--live); }
+.ms-note { font-size: 12px; font-weight: 600; }
+/* Magenta = live, green = the own club won. No dot: lost, draw or not started. */
+.ms-dot { display: none; position: absolute; top: -4px; right: -4px; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--bg); }
+.ms.live .ms-dot { display: block; background: var(--live); animation: pulse 1.4s infinite; }
+.ms.won .ms-dot { display: block; background: var(--win); }
 
 /* menu popover */
 .menu-wrap { position: relative; }
@@ -230,7 +277,8 @@ details.banner > .errors { margin: 8px 0 0; padding-left: 34px; }
   padding: 16px max(16px, env(safe-area-inset-right, 0px)) 104px max(16px, env(safe-area-inset-left, 0px));
 }
 .view { display: grid; gap: 16px; min-width: 0; align-content: start; }
-.side-night { display: none; }
+/* An open match: a limited width in the centre of a wide screen. */
+.shell.narrow { max-width: 1440px; margin-inline: auto; }
 
 /* ------------------------------------------------------------------ score header */
 .board { overflow: hidden; }
@@ -524,12 +572,6 @@ button.rank:hover { color: var(--fg); border-color: var(--faint); }
 }
 /* The division page: the name of the division, the week, the standings and the cards. */
 .div-title { font: 700 20px/1.2 var(--font); letter-spacing: -0.02em; text-align: center; min-width: 0; }
-/* The heading of the division in the sidebar of a match. */
-.side-head { display: grid; gap: 2px; padding: 4px 2px; }
-.side-head .div-title { text-align: left; }
-.side-head .div-title a { color: inherit; text-decoration: none; }
-.side-head .div-title a:hover { text-decoration: underline; text-underline-offset: 4px; }
-.side-head p { margin: 0; color: var(--muted); font-size: 14px; font-weight: 600; }
 /* The place of a team in its division: the tag of a player ranking (.rank-tag), in gold, silver
    and bronze for the first three places. */
 .rank-tag.place { background: var(--surface-2); color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -786,19 +828,7 @@ pre.mono { white-space: pre-wrap; word-break: break-all; }
 }
 @media (min-width: 1100px) {
   .bottomnav { display: none; }
-  .shell { grid-template-columns: 300px minmax(0, 1fr); padding-bottom: 32px; align-items: start; }
-  .shell.single { grid-template-columns: minmax(0, 1fr); }
-  /* The sidebar keeps the shell's 32px bottom gutter, so it does not jump up 32px at the page end.
-     Cards fade out at its bottom edge instead of a hard cut. */
-  .side-night {
-    /* 77px = top bar (8 + 44 + 8 + 1 border) + the shell's 16px top padding: the place where the
-       sidebar already is, so it does not move before it sticks. */
-    display: grid; gap: 12px; align-content: start; position: sticky; top: calc(env(safe-area-inset-top, 0px) + 77px);
-    max-height: calc(100dvh - 77px - 32px - env(safe-area-inset-top, 0px)); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain;
-    padding-right: 4px; margin-right: -4px;
-    padding-bottom: 24px; -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
-    mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
-  }
+  .shell { padding-bottom: 32px; align-items: start; }
   .match-grid, .match-main, .match-aside { display: grid; gap: 16px; min-width: 0; }
   .match-aside { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); align-items: start; }
   .match-aside > :first-child { grid-row: span 2; }
@@ -810,7 +840,6 @@ pre.mono { white-space: pre-wrap; word-break: break-all; }
 }
 @media (min-width: 1440px) { .match-grid { grid-template-columns: minmax(0, 1fr) 340px; } }
 @media (min-width: 1500px) {
-  .shell { grid-template-columns: 320px minmax(0, 1fr); }
   .match-grid { grid-template-columns: minmax(0, 1fr) 380px; }
 }
 @media (max-width: 1099px) {
@@ -838,36 +867,30 @@ pre.mono { white-space: pre-wrap; word-break: break-all; }
   .club-chip { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .seg.live, .chip.live::before, .icon-board path, .mini i.live, .sk { animation: none; }
+  .seg.live, .chip.live::before, .icon-board path, .mini i.live, .sk, .ms-dot { animation: none; }
   .spinner { animation-duration: 2.4s; }
 }
 
 /* Thin scrollbars for inner panels: invisible at rest on Windows/Linux, subtle thumb on hover. */
-.side-night, .sheet, .pp, .standings {
+.sheet, .pp, .standings {
   scrollbar-width: thin;
   scrollbar-color: transparent transparent;
 }
-.side-night:hover, .side-night:focus-within,
 .sheet:hover, .sheet:focus-within,
 .pp:hover, .pp:focus-within,
 .standings:hover, .standings:focus-within {
   scrollbar-color: var(--line) transparent;
 }
 @supports not (scrollbar-width: thin) {
-  .side-night::-webkit-scrollbar,
   .sheet::-webkit-scrollbar,
   .pp::-webkit-scrollbar,
   .standings::-webkit-scrollbar { width: 6px; height: 6px; }
-  .side-night::-webkit-scrollbar-track,
   .sheet::-webkit-scrollbar-track,
   .pp::-webkit-scrollbar-track,
   .standings::-webkit-scrollbar-track { background: transparent; }
-  .side-night::-webkit-scrollbar-thumb,
   .sheet::-webkit-scrollbar-thumb,
   .pp::-webkit-scrollbar-thumb,
   .standings::-webkit-scrollbar-thumb { background: transparent; border-radius: 99px; }
-  .side-night:hover::-webkit-scrollbar-thumb,
-  .side-night:focus-within::-webkit-scrollbar-thumb,
   .sheet:hover::-webkit-scrollbar-thumb,
   .sheet:focus-within::-webkit-scrollbar-thumb,
   .pp:hover::-webkit-scrollbar-thumb,

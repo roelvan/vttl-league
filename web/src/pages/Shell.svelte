@@ -3,6 +3,7 @@
   import TopBar from '../components/TopBar.svelte';
   import BottomNav from '../components/BottomNav.svelte';
   import MatchTabs from '../components/MatchTabs.svelte';
+  import MatchStrips from '../components/MatchStrips.svelte';
   import ClubNight from '../components/ClubNight.svelte';
   import Toast from '../components/Toast.svelte';
   import Credit from '../components/Credit.svelte';
@@ -96,9 +97,9 @@
   const sheet = $derived(m.id ? ws.entries[m.id]?.view : undefined);
   const day = $derived(m.day ?? row?.date ?? sheet?.day ?? (ws.current ? ws.entries[ws.current]?.view.day : null) ?? playDayIso());
 
-  /** The match opened from the division page: the sidebar shows that division, not the club night. */
+  /** The match opened from the division page: the way back goes to that division, not to the club night. */
   const viaDivision = $derived(inMatch && route.query.get(VIA_DIVISION.key) === VIA_DIVISION.value);
-  const sideDivision = $derived(viaDivision && row?.divisionId ? { id: row.divisionId, week: row.week || null } : null);
+  const backDivision = $derived(viaDivision && row?.divisionId ? { id: row.divisionId, week: row.week || null } : null);
 
   $effect(() => {
     const id = m.id;
@@ -191,6 +192,8 @@
 
 </script>
 
+<!-- Above the top bar, and not sticky: the strip scrolls away, the top bar stays. -->
+{#if inMatch}<MatchStrips {day} {rows} loaded={!!list} {row} currentId={m.id} {viaDivision} />{/if}
 <TopBar
   matchId={m.id}
   {day}
@@ -200,21 +203,8 @@
   matchActions={ourMatch}
 />
 
-<!-- The sidebar only goes with an open match: the club night itself uses the full width.
-     It is the list that the match opened from: the division, or else the club night. -->
-<div class="shell" class:single={!inMatch}>
-  {#if sideDivision}
-    <aside class="side-night" aria-label="Afdeling">
-      <DivisionPage side id={sideDivision.id} week={sideDivision.week} currentId={m.id} />
-    </aside>
-  {:else if viaDivision && !list}
-    <aside class="side-night" aria-label="Afdeling"><div class="card empty"><Loading label="Wedstrijden laden" /></div></aside>
-  {:else if inMatch}
-    <aside class="side-night" aria-label="Clubavond">
-      <ClubNight {day} {rows} loaded={!!list} currentId={m.id} filters={false} />
-    </aside>
-  {/if}
-
+<!-- An open match has a limited width in the centre; the lists of cards use the full width. -->
+<div class="shell" class:narrow={inMatch || m.section === 'other'}>
   <main class="view">
     <h1 class="sr-only">{pageTitle} · VTTL Competitie</h1>
     {#if m.section === 'clubs'}
@@ -240,7 +230,7 @@
   </main>
 </div>
 
-{#if (m.section === 'match' || m.section === 'lineup') && m.id}<BottomNav section={m.section} matchId={m.id} {day} lineup={homeMatch} divisionHref={sideDivision ? urls.division(sideDivision.id, sideDivision.week) : ''} />{/if}
+{#if (m.section === 'match' || m.section === 'lineup') && m.id}<BottomNav section={m.section} matchId={m.id} {day} lineup={homeMatch} divisionHref={backDivision ? urls.division(backDivision.id, backDivision.week) : ''} />{/if}
 <Toast />
 
 {#if dialog?.kind === 'print' && m.id}

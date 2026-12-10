@@ -27,6 +27,16 @@ export function standingOf(ranking: RankingEntry[] | undefined, club: string, te
   return ofClub.find((e) => letter(e.team) === letter(team)) ?? (ofClub.length === 1 ? ofClub[0] : undefined);
 }
 
+/** "Zonnebeke A" -> "ZON A": three letters of the club name and the team letter. */
+export function teamCode(team: string) {
+  const words = team.trim().split(/\s+/).filter(Boolean);
+  const letter = words.length > 1 && /^[A-Z]{1,2}$/.test(words.at(-1)!) ? words.pop()! : '';
+  // "T.T.C. Zonnebeke", "Sint-Niklase TTK": the club type is not the name.
+  const named = words.filter((w) => !/^(k\.?)?t\.?t\.?[ck]\.?$/i.test(w));
+  const code = (named.length ? named : words).join('').replace(/[^\p{L}\d]/gu, '').slice(0, 3).toUpperCase();
+  return letter ? `${code} ${letter}` : code;
+}
+
 /** The colour class of a place: gold, silver, bronze, or none. */
 export const placeClass = (position: number) => (position >= 1 && position <= 3 ? `p${position}` : '');
 
@@ -182,6 +192,13 @@ export function nightCard(row: MatchRow, sheet: Sheet | undefined, known: Sheet 
   const outcome = !neutral && state === 'final' && ours !== null && theirs !== null ? (ours > theirs ? 'won' : ours < theirs ? 'lost' : 'draw') : null;
   return { row, division, isHome: row.isHome, neutral, homeScore, awayScore, segments, played, total, state, forfeit, tables, outcome, live, boxes, lineup: forfeit ? null : lineupOf(known) };
 }
+
+/**
+ * True when the card opens its match. AF never opens; FF only opens for an own home match
+ * that can still change (to edit or upload it).
+ */
+export const opens = (c: NightCard, isPublic: boolean) =>
+  c.state !== 'withdrawn' && (!c.forfeit || (!isPublic && c.isHome && !c.neutral && !c.row.isValidated && !c.row.isLocked));
 
 /** The matches of a day, best team first. */
 export function matchesOn(rows: MatchRow[], day: string) {

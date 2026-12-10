@@ -19,16 +19,12 @@
     day,
     rows,
     loaded,
-    currentId = null,
-    filters = true,
     wide = false,
     teams = [],
   }: {
     day: string;
     rows: MatchRow[];
     loaded: boolean;
-    currentId?: string | null;
-    filters?: boolean;
     /** The overview of the day: the cards also show the games in progress. */
     wide?: boolean;
     /** The teams of the club: the overview gets the switch to their divisions. */
@@ -92,7 +88,7 @@
     <button class="btn ghost" type="button" onclick={() => go(next)} disabled={!next} aria-label="Volgende speeldag"><Icon name="right" /></button>
   </div>
 
-  {#if filters && cards.length > 1}
+  {#if cards.length > 1}
     <div class="filters" role="group" aria-label="Filter ploegen">
       {#each [['all', 'Alle'], ['live', 'Bezig'], ['final', 'Klaar']] as [k, l] (k)}
         <button class="seg-btn" type="button" aria-pressed={filter === k} onclick={() => (filter = k as Filter)}>{l}</button>
@@ -106,7 +102,7 @@
 
 <div class="night-list" style="--n: {Math.max(shown.length, 1)}">
   {#each shown as c (c.row.matchId)}
-    <NightCardView card={c} current={c.row.matchId === currentId} {wide} oninfo={(at, who) => info?.show(at, who)}
+    <NightCardView card={c} {wide} oninfo={(at, who) => info?.show(at, who)}
       ranking={rankings[c.row.divisionId]} onteam={(at, t) => teamInfo?.show(at, t, c.row, rankings[c.row.divisionId]?.length ?? 0)} />
   {:else}
     <div class="card empty">

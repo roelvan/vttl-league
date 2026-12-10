@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { standingOf, type NightCard } from '../lib/night';
+  import { opens, standingOf, type NightCard } from '../lib/night';
   import type { RankingEntry } from '../lib/types';
   import { urls } from '../lib/nav';
   import { link } from '../lib/router.svelte';
@@ -79,10 +79,7 @@
   const label = $derived(
     `${teams[0].name} tegen ${teams[1].name}${hasScore ? `, ${teams[0].score}–${teams[1].score}` : ''}${card.state === 'live' ? ', bezig' : ''}`,
   );
-  /** AF is never clickable; FF is only clickable for an editable own home match (to edit/upload). */
-  const clickable = $derived(
-    card.state !== 'withdrawn' && (!card.forfeit || (!isPublic() && card.isHome && !card.neutral && !r.isValidated && !r.isLocked)),
-  );
+  const clickable = $derived(opens(card, isPublic()));
   const who = (o: number) => (o === 1 ? 'thuis' : o === 2 ? 'bezoekers' : 'scheidsrechter');
 </script>
 

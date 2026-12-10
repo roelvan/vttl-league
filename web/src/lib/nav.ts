@@ -22,7 +22,7 @@ const prefix = () => {
 export const safeReturn = (to: string | null | undefined) => (to && to.startsWith('/') && !to.startsWith('//') && !to.startsWith('/login') ? to : '/');
 export const loginUrl = (back: string) => `/login?terug=${encodeURIComponent(back)}`;
 
-/** On a match URL: the match opened from the division page, so the sidebar shows the division. */
+/** On a match URL: the match opened from the division page, so the way back goes to the division. */
 export const VIA_DIVISION = { key: 'lijst', value: 'afdeling' };
 const via = (on: boolean) => (on ? `?${VIA_DIVISION.key}=${VIA_DIVISION.value}` : '');
 

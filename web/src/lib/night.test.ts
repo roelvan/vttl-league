@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { nightCard, placeClass, standingOf } from './night';
+import { nightCard, placeClass, standingOf, teamCode } from './night';
 import type { MatchRow, RankingEntry } from './types';
 
 const entry = (position: number, team: string, teamClub: string): RankingEntry => ({
@@ -104,5 +104,21 @@ describe('nightCard forfeits', () => {
     const c = nightCard(row({ score: '10-6', isValidated: true, games: '----------------' }), undefined);
     expect(c.forfeit).toBe(false);
     expect(c.segments).toEqual([...Array(10).fill('h'), ...Array(6).fill('a')]);
+  });
+});
+
+describe('teamCode', () => {
+  it('gives three letters of the club name and the team letter', () => {
+    expect(teamCode('Zonnebeke A')).toBe('ZON A');
+    expect(teamCode('Zandvoorde AB')).toBe('ZAN AB');
+  });
+  it('skips the club type and punctuation', () => {
+    expect(teamCode('T.T.C. Zonnebeke B')).toBe('ZON B');
+    expect(teamCode('Sint-Niklase TTK C')).toBe('SIN C');
+    expect(teamCode('KTTC A')).toBe('KTT A');
+  });
+  it('works without a team letter', () => {
+    expect(teamCode('Ieper')).toBe('IEP');
+    expect(teamCode('')).toBe('');
   });
 });

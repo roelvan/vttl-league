@@ -1,24 +1,16 @@
-<script lang="ts" module>
-  import type { DivisionView } from '../lib/types';
-
-  /** The answers of this session, so a page seen before shows at once. */
-  const kept = new Map<string, DivisionView>();
-</script>
-
 <script lang="ts">
   // All matches of a division in one week, with the standings. The data is of VTTL; a match
   // of the club on screen also shows the live record of that club, as in the club night.
-  // With `side` it is the sidebar of a match that opened from this page: the cards only.
   import NightCardView from '../components/NightCardView.svelte';
   import PlayerPopover from '../components/match/PlayerPopover.svelte';
   import TeamPopover from '../components/TeamPopover.svelte';
   import Icon from '../components/Icon.svelte';
   import Loading from '../components/Loading.svelte';
   import ViewPicker from '../components/ViewPicker.svelte';
-  import { api } from '../lib/api';
+  import { followDivision } from '../lib/division';
   import { data, clubName } from '../lib/data.svelte';
   import { ws, loadDay } from '../lib/workspace.svelte';
-  import { isWithdrawn, nightCard, placeClass, shortDivision } from '../lib/night';
+  import { isWithdrawn, nightCard, placeClass } from '../lib/night';
   import { navigate, link } from '../lib/router.svelte';
   import { urls, clubPath } from '../lib/nav';
   import { shortDate } from '../lib/format';
@@ -28,27 +20,18 @@
   import { getSystem } from '../lib/sheet/systems';
   import { applyOps } from '../lib/sheet/ops';
   import type { Sheet } from '../lib/sheet/types';
-  import type { MatchRow, Team, TeamMatch } from '../lib/types';
+  import type { DivisionView, MatchRow, Team, TeamMatch } from '../lib/types';
 
   let {
     id,
     week,
     teams = [],
-    side = false,
-    currentId = null,
   }: {
     id: number;
     week: string | null;
     /** The teams of the club on screen. */
     teams?: Team[];
-    /** The sidebar of an open match: a heading with a link to the page, and small cards. */
-    side?: boolean;
-    /** The match on screen, in the sidebar. */
-    currentId?: string | null;
   } = $props();
-
-  /** VTTL has new data after a minute at the earliest (the cache of the server). */
-  const REFRESH_MS = 60_000;
 
   const club = $derived(viewClub());
   let view = $state<DivisionView | null>(null);
@@ -56,34 +39,11 @@
 
   $effect(() => {
     const c = club;
-    const w = week;
-    const div = id;
     if (!c) return;
-    const key = (wk: string | null) => `${c}|${div}|${wk ?? ''}`;
-    view = kept.get(key(w)) ?? null;
-    error = '';
-    let stop = false;
-    const load = async () => {
-      if (document.hidden) return;
-      try {
-        const v = await api.publicDivision(c, div, w);
-        if (stop) return;
-        kept.set(key(w), v);
-        kept.set(key(v.week), v);
-        view = v;
-        error = '';
-      } catch (e) {
-        if (!stop && !kept.has(key(w))) error = e instanceof Error ? e.message : 'Laden mislukt';
-      }
-    };
-    load();
-    const timer = setInterval(load, REFRESH_MS);
-    document.addEventListener('visibilitychange', load);
-    return () => {
-      stop = true;
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange', load);
-    };
+    return followDivision(c, id, week, (v, e) => {
+      if (v || !e) view = v;
+      error = e;
+    });
   });
 
   const norm = (c: string | null | undefined) => (c ?? '').replace('-', '').toUpperCase();
@@ -112,8 +72,7 @@
     return [...view.rows]
       .sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time) || a.matchId.localeCompare(b.matchId))
       .map((r) => {
-        // The small cards of the sidebar have no line-ups.
-        const fromVttlData = side ? undefined : build(r, details.get(r.matchId), view!.season);
+        const fromVttlData = build(r, details.get(r.matchId), view!.season);
         if (r.neutral) return nightCard(r, undefined, fromVttlData);
         // A match of the club: the stored record is the live truth. A draft is a copy of VTTL data.
         const e = ws.entries[r.matchId];
@@ -137,12 +96,6 @@
   const canInfo = (neutral: boolean) => !neutral || !isPublic();
 </script>
 
-{#if side}
-  <div class="side-head">
-    <h2 class="div-title"><a href={urls.division(id, view?.week ?? week)} onclick={link} title="Naar de afdeling, met de rangschikking">{view ? shortDivision(view.division.name) : 'Afdeling'}</a></h2>
-    <p>Alle wedstrijden{now ? ` · week ${now.week} · ${span(now)}` : ''}</p>
-  </div>
-{:else}
 <div class="night-head">
   <ViewPicker {title} {teams} current={id} week={view?.week ?? week} {clubHref} />
   {#if now}
@@ -158,7 +111,6 @@
     </div>
   {/if}
 </div>
-{/if}
 
 <PlayerPopover bind:this={info} />
 <TeamPopover bind:this={teamInfo} />
@@ -167,7 +119,7 @@
 <div class="div-body">
 <div class="night-list" style="--n: {Math.max(cards.length, 1)}">
   {#each cards as c (c.row.matchId)}
-    <NightCardView card={c} wide={!side} current={c.row.matchId === currentId} inDivision oninfo={canInfo(c.neutral) ? (el, who) => info?.show(el, who) : undefined}
+    <NightCardView card={c} wide inDivision oninfo={canInfo(c.neutral) ? (el, who) => info?.show(el, who) : undefined}
       ranking={view?.ranking} onteam={(el, t) => teamInfo?.show(el, t, c.row, view?.ranking.length ?? 0)} />
   {:else}
     <div class="card empty">
@@ -182,7 +134,7 @@
   {/each}
 </div>
 
-{#if !side && view?.ranking.length}
+{#if view?.ranking.length}
   <section class="card standings" aria-label="Rangschikking">
     <table>
       <thead>
