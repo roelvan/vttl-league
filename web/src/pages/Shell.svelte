@@ -194,7 +194,7 @@
 
 </script>
 
-<!-- Above the top bar, and not sticky: the strip scrolls away, the top bar stays. -->
+<!-- Above the top bar, and sticky: the strip stays, the top bar scrolls away. -->
 {#if inMatch}<MatchStrips {day} {rows} loaded={!!list} {row} currentId={m.id} {viaDivision} />{/if}
 <TopBar
   matchId={m.id}

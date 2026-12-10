@@ -214,7 +214,13 @@ details.banner > .errors { margin: 8px 0 0; padding-left: 34px; }
 /* Above the top bar of an open match: one row of tiny match cards, one per match. A switch
    picks the list: the club night or the division. The padding of the strip also holds the
    status dot, which sits 4px outside its card. */
-.strips { margin-top: env(safe-area-inset-top, 0px); border-bottom: 1px solid var(--line); }
+/* The strip stays at the top of the screen; the top bar below it then scrolls away. */
+.strips {
+  position: sticky; top: env(safe-area-inset-top, 0px); z-index: 21; margin-top: env(safe-area-inset-top, 0px);
+  background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--line);
+}
+.strips + .topbar { position: relative; top: auto; }
 .strip {
   position: relative; display: flex; align-items: center; gap: 8px; min-height: 64px;
   overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none;
