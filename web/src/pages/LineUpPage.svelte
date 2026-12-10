@@ -84,6 +84,12 @@
 {#if !sheet || !sys || !view}
   <div class="card empty"><Loading label="Wedstrijd laden" /></div>
 {:else}
+  {#if !editable}
+    <div class="banner"><Icon name="info" />Alleen lezen. Alleen leden van de thuisclub kunnen de opstelling wijzigen.</div>
+  {:else if anyResult}
+    <div class="banner warn"><Icon name="warn" />De avond is begonnen. Een wijziging verandert de spelers van de wedstrijden die al gespeeld zijn niet mee: hun uitslag blijft op dezelfde plaats.</div>
+  {/if}
+
   <section class="card board">
     <div class="board-meta">
       <span>{view.started ? 'Avond bezig' : 'Voor wedstrijd 1'}</span><span class="dot"></span><span>{sheet.home.name} – {sheet.away.name}</span>
@@ -93,12 +99,6 @@
       De spelers staan in de volgorde waarin je ze aanklikt. De {view.games.length} wedstrijden volgen daaruit.
     </p>
   </section>
-
-  {#if !editable}
-    <div class="banner"><Icon name="info" />Alleen lezen. Alleen leden van de thuisclub kunnen de opstelling wijzigen.</div>
-  {:else if anyResult}
-    <div class="banner warn"><Icon name="warn" />De avond is begonnen. Een wijziging verandert de spelers van de wedstrijden die al gespeeld zijn niet mee: hun uitslag blijft op dezelfde plaats.</div>
-  {/if}
 
   <div class="steps">
     <section class="card">

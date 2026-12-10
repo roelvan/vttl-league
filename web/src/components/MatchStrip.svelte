@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack, type Snippet } from 'svelte';
   import { opens, teamCode, type NightCard } from '../lib/night';
   import { link } from '../lib/router.svelte';
   import { urls } from '../lib/nav';
@@ -9,6 +10,7 @@
     cards,
     loading = false,
     message = '',
+    lead,
     currentId,
     label,
   }: {
@@ -17,6 +19,8 @@
     loading?: boolean;
     /** In the place of the cards: why there are none. */
     message?: string;
+    /** Before the cards, and it scrolls with them: the switch of the list. */
+    lead?: Snippet;
     currentId: string | null;
     /** The list of the cards, for screen readers: the club night or the division. */
     label: string;
@@ -63,12 +67,33 @@
     }),
   );
 
-  // The card of the open match comes to the centre of the strip; another list starts at its first card.
+  // A new list or a new open match: the strip goes to its start, or to the open match when that is off screen.
   let nav: HTMLElement | undefined = $state();
   $effect(() => {
     void [currentId, items];
     const el = nav?.querySelector<HTMLElement>('.current');
-    if (nav) nav.scrollLeft = el ? el.offsetLeft - (nav.clientWidth - el.offsetWidth) / 2 : 0;
+    if (nav) {
+      // The strip starts at its first card. It only moves when the open match is not fully on screen.
+      const hidden = !!el && el.offsetLeft + el.offsetWidth > nav.clientWidth;
+      nav.scrollLeft = hidden ? el.offsetLeft - (nav.clientWidth - el.offsetWidth) / 2 : 0;
+    }
+    // Not tracked: a new fade must not move the strip back to the open match.
+    untrack(measure);
+  });
+
+  // The cards fade out at a side where the strip has more cards.
+  let more = $state({ left: false, right: false });
+  function measure() {
+    if (!nav) return;
+    const left = nav.scrollLeft > 1;
+    const right = nav.scrollLeft + nav.clientWidth < nav.scrollWidth - 1;
+    if (left !== more.left || right !== more.right) more = { left, right };
+  }
+  $effect(() => {
+    if (!nav) return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(nav);
+    return () => ro.disconnect();
   });
 </script>
 
@@ -82,7 +107,8 @@
   {/if}
 {/snippet}
 
-<nav class="strip" aria-busy={loading} aria-label={label} bind:this={nav}>
+<nav class="strip" class:more-left={more.left} class:more-right={more.right} onscroll={measure} aria-busy={loading} aria-label={label} bind:this={nav}>
+  {@render lead?.()}
   {#each items as m (m.id)}
     {@const current = m.id === currentId}
     {#if m.href}

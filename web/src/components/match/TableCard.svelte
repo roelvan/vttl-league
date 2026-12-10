@@ -294,7 +294,7 @@
             {/if}
           </div>
         {:else}
-          <button class="btn" type="button" onclick={() => onenter(g)}><Icon name="plus" />Score invoeren</button>
+          <button class="btn" type="button" onclick={() => onenter(g)}><Icon name="edit" />Score invoeren</button>
         {/if}
       {:else if linked && pts && onstats}
         <button class="btn ghost" type="button" onclick={() => onstats(g)}><Icon name="stats" />Statistieken</button>

@@ -89,17 +89,20 @@
   const divisionName = $derived(shortDivision(view?.division.name ?? row?.divisionName ?? '') || 'Afdeling');
 </script>
 
-<!-- Always there with an open match, with empty cards while a list loads: the page below never moves. -->
-<div class="strips">
+{#snippet lead()}
   {#if divisionId}
     <div class="strip-switch" role="group" aria-label="Kies de lijst van wedstrijden">
       <button type="button" aria-pressed={mode === 'club'} onclick={() => pick('club')} title="De ploegen van de clubavond">Club</button>
       <button type="button" aria-pressed={mode === 'division'} onclick={() => pick('division')} title="Alle wedstrijden van {divisionName}">Afdeling</button>
     </div>
   {/if}
+{/snippet}
+
+<!-- Always there with an open match, with empty cards while a list loads: the page below never moves. -->
+<div class="strips">
   {#if mode === 'division'}
-    <MatchStrip cards={division} loading={!view && !failed} message={failed ? 'De afdeling laden is mislukt.' : ''} {currentId} label="{divisionName}{week ? `, week ${week}` : ''}" />
+    <MatchStrip {lead} cards={division} loading={!view && !failed} message={failed ? 'De afdeling laden is mislukt.' : ''} {currentId} label="{divisionName}{week ? `, week ${week}` : ''}" />
   {:else}
-    <MatchStrip cards={night} loading={!loaded} {currentId} label="Clubavond van {longDate(day)}" />
+    <MatchStrip {lead} cards={night} loading={!loaded} {currentId} label="Clubavond van {longDate(day)}" />
   {/if}
 </div>
