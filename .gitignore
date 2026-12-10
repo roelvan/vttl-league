@@ -1,7 +1,9 @@
 /target
 .env
+secret.key
 *.sqlite
 *.sqlite-*
 /data
 /web/node_modules
 /web/dist
+.pnpm-store/
