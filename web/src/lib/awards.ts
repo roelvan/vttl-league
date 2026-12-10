@@ -907,9 +907,12 @@ export function matchAwards(sheet: Sheet, view: LiveView): MatchAwardsData | nul
     }
   }
 
-  // 10. Stalen zenuwen (deuce / 2-point set specialist)
+  // 10. Stalen zenuwen (deuce / 2-point set specialist: unbeaten in 3+ tight sets, or 4+ won at >= 65%)
   const clutchPool = allPlayers
-    .filter((p) => p.tightWon >= 2 && p.tightWon > p.tightLost)
+    .filter((p) => {
+      const total = p.tightWon + p.tightLost;
+      return (p.tightWon >= 3 && p.tightLost === 0) || (p.tightWon >= 4 && p.tightWon / total >= 0.65);
+    })
     .sort((a, b) => b.tightWon - a.tightWon || b.tightWon / (b.tightWon + b.tightLost) - a.tightWon / (a.tightWon + a.tightLost));
   if (clutchPool.length) {
     const p = clutchPool[0];

@@ -235,6 +235,40 @@ describe('matchAwards', () => {
     });
   });
 
+  it('requires strong tight-set volume for Stalen zenuwen (ignores 2/3, awards 3/3 or 4+)', () => {
+    const s = men();
+    for (let i = 0; i < 16; i++) s.results[i] = sweep(i % 2 === 0, 5);
+
+    // Home D (games 0, 4, 8, 12): wins 2 of 3 two-point sets -> not enough.
+    s.results[0] = pad([set(11, 9), set(11, 9), set(9, 11), set(11, 5)]);
+    const tooFew = matchAwards(s, liveView(s))!;
+    expect(tooFew.highlights.find((h) => h.id === 'clutch')).toBeUndefined();
+
+    // Still only 3 of 4 (lost 1) -> not enough.
+    s.results[4] = pad([set(12, 10), set(11, 5), set(11, 6)]);
+    const threeOfFour = matchAwards(s, liveView(s))!;
+    expect(threeOfFour.highlights.find((h) => h.id === 'clutch')).toBeUndefined();
+
+    // Now 4 of 5 (80%) -> triggers Stalen zenuwen!
+    s.results[8] = pad([set(11, 9), set(11, 4), set(11, 5)]);
+    const fourOfFive = matchAwards(s, liveView(s))!;
+    expect(fourOfFive.highlights.find((h) => h.id === 'clutch')).toMatchObject({
+      title: 'Stalen zenuwen',
+      winner: 'Bram Verhaeghe',
+      detail: 'Won 4 van 5 sets met 2 ptn verschil',
+    });
+
+    // Clean 3 of 3 (unbeaten in 3 tight sets) also qualifies.
+    const s2 = men();
+    for (let i = 0; i < 16; i++) s2.results[i] = sweep(i % 2 === 0, 5);
+    s2.results[0] = pad([set(11, 9), set(12, 10), set(11, 9)]);
+    const perfectThree = matchAwards(s2, liveView(s2))!;
+    expect(perfectThree.highlights.find((h) => h.id === 'clutch')).toMatchObject({
+      title: 'Stalen zenuwen',
+      detail: 'Won 3 van 3 sets met 2 ptn verschil',
+    });
+  });
+
   it('flags when the losing team scored more total points', () => {
     const s = men();
     // Home wins 9 games narrowly (3-2, losing 2 sets 0-11!), Away wins 7 games cleanly 3-0 (11-2)
