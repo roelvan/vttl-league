@@ -794,7 +794,8 @@ pre.mono { white-space: pre-wrap; word-break: break-all; }
     /* 77px = top bar (8 + 44 + 8 + 1 border) + the shell's 16px top padding: the place where the
        sidebar already is, so it does not move before it sticks. */
     display: grid; gap: 12px; align-content: start; position: sticky; top: calc(env(safe-area-inset-top, 0px) + 77px);
-    max-height: calc(100dvh - 77px - 32px - env(safe-area-inset-top, 0px)); overflow: auto; overscroll-behavior: contain;
+    max-height: calc(100dvh - 77px - 32px - env(safe-area-inset-top, 0px)); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain;
+    padding-right: 4px; margin-right: -4px;
     padding-bottom: 24px; -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
     mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
   }
@@ -839,6 +840,40 @@ pre.mono { white-space: pre-wrap; word-break: break-all; }
 @media (prefers-reduced-motion: reduce) {
   .seg.live, .chip.live::before, .icon-board path, .mini i.live, .sk { animation: none; }
   .spinner { animation-duration: 2.4s; }
+}
+
+/* Thin scrollbars for inner panels: invisible at rest on Windows/Linux, subtle thumb on hover. */
+.side-night, .sheet, .pp, .standings {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+.side-night:hover, .side-night:focus-within,
+.sheet:hover, .sheet:focus-within,
+.pp:hover, .pp:focus-within,
+.standings:hover, .standings:focus-within {
+  scrollbar-color: var(--line) transparent;
+}
+@supports not (scrollbar-width: thin) {
+  .side-night::-webkit-scrollbar,
+  .sheet::-webkit-scrollbar,
+  .pp::-webkit-scrollbar,
+  .standings::-webkit-scrollbar { width: 6px; height: 6px; }
+  .side-night::-webkit-scrollbar-track,
+  .sheet::-webkit-scrollbar-track,
+  .pp::-webkit-scrollbar-track,
+  .standings::-webkit-scrollbar-track { background: transparent; }
+  .side-night::-webkit-scrollbar-thumb,
+  .sheet::-webkit-scrollbar-thumb,
+  .pp::-webkit-scrollbar-thumb,
+  .standings::-webkit-scrollbar-thumb { background: transparent; border-radius: 99px; }
+  .side-night:hover::-webkit-scrollbar-thumb,
+  .side-night:focus-within::-webkit-scrollbar-thumb,
+  .sheet:hover::-webkit-scrollbar-thumb,
+  .sheet:focus-within::-webkit-scrollbar-thumb,
+  .pp:hover::-webkit-scrollbar-thumb,
+  .pp:focus-within::-webkit-scrollbar-thumb,
+  .standings:hover::-webkit-scrollbar-thumb,
+  .standings:focus-within::-webkit-scrollbar-thumb { background: var(--line); }
 }
 
 /* ------------------------------------------------------------------ scoreboard timeouts, stats */
