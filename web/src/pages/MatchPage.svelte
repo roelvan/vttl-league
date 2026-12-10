@@ -131,7 +131,7 @@
   </div>
 {:else}
   {#if sheet.vttlLocked}
-    <div class="banner"><Icon name="lock" />VTTL heeft deze uitslag gevalideerd. Niemand kan nog iets wijzigen.</div>
+    <div class="banner"><Icon name="lock" />VTTL heeft deze uitslag gevalideerd. Aanpassingen niet meer mogelijk.</div>
   {/if}
 
   <ScoreHeader {sheet} {view} {flip} {withdrawn} score={pending ? vttlScore : null} week={row?.week ?? ''} division={row?.divisionName ? shortDivision(row.divisionName) : sheet.series}
