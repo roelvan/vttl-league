@@ -194,7 +194,9 @@ details.banner > .errors { margin: 8px 0 0; padding-left: 34px; }
 .vttl-logo.on-light { display: none !important; }
 :root[data-theme='light'] .vttl-logo.on-light { display: block !important; }
 :root[data-theme='light'] .vttl-logo.on-dark { display: none !important; }
-.match-tabs { display: flex; gap: 4px; padding: 3px; height: 44px; margin-bottom: -4px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); justify-self: start; }
+/* The overview button at the left, the two views of the match at the right. */
+.match-nav { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: -4px; }
+.match-tabs { display: flex; gap: 4px; padding: 3px; height: 44px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .match-tabs a { display: flex; align-items: center; text-decoration: none; color: var(--muted); font-weight: 600; padding: 0 16px; border-radius: 8px; }
 .match-tabs a[aria-current='page'] { color: var(--fg); background: var(--surface-2); }
 /* Save state: spinner while changes go to the server, check when all is stored. */

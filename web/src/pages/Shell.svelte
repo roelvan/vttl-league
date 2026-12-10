@@ -100,6 +100,8 @@
   /** The match opened from the division page: the way back goes to that division, not to the club night. */
   const viaDivision = $derived(inMatch && route.query.get(VIA_DIVISION.key) === VIA_DIVISION.value);
   const backDivision = $derived(viaDivision && row?.divisionId ? { id: row.divisionId, week: row.week || null } : null);
+  /** The overview button of an open match: back to the list that the match opened from. */
+  const back = $derived(backDivision ? urls.division(backDivision.id, backDivision.week) : urls.day(day));
 
   $effect(() => {
     const id = m.id;
@@ -214,11 +216,11 @@
     {:else if m.section === 'division'}
       <div class="view night-wide"><DivisionPage id={m.division} week={m.week} teams={list?.teams ?? []} /></div>
     {:else if m.section === 'match' && m.id}
-      {#if homeMatch}<MatchTabs section="match" matchId={m.id} {viaDivision} />{/if}
+      <MatchTabs section="match" matchId={m.id} {back} tabs={homeMatch} {viaDivision} />
       {#key m.id}<MatchPage matchId={m.id} {row} {onaction} canPrint={homeMatch} />{/key}
     {:else if m.section === 'lineup' && m.id}
       {#if homeMatch}
-        <MatchTabs section="lineup" matchId={m.id} {viaDivision} />
+        <MatchTabs section="lineup" matchId={m.id} {back} {viaDivision} />
         {#key m.id}<LineUpPage matchId={m.id} {row} />{/key}
       {:else}
         <div class="card empty"><Loading label="Wedstrijd laden" /></div>

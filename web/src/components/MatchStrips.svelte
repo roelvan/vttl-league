@@ -101,7 +101,7 @@
 <!-- Always there with an open match, with empty cards while a list loads: the page below never moves. -->
 <div class="strips">
   {#if mode === 'division'}
-    <MatchStrip {lead} cards={division} loading={!view && !failed} message={failed ? 'De afdeling laden is mislukt.' : ''} {currentId} label="{divisionName}{week ? `, week ${week}` : ''}" />
+    <MatchStrip {lead} viaDivision cards={division} loading={!view && !failed} message={failed ? 'De afdeling laden is mislukt.' : ''} {currentId} label="{divisionName}{week ? `, week ${week}` : ''}" />
   {:else}
     <MatchStrip {lead} cards={night} loading={!loaded} {currentId} label="Clubavond van {longDate(day)}" />
   {/if}

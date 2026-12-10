@@ -13,6 +13,7 @@
     lead,
     currentId,
     label,
+    viaDivision = false,
   }: {
     cards: NightCard[];
     /** No cards yet: empty cards of the same size keep the place. */
@@ -24,6 +25,8 @@
     currentId: string | null;
     /** The list of the cards, for screen readers: the club night or the division. */
     label: string;
+    /** The cards are of a division: the match that a card opens goes back to that division. */
+    viaDivision?: boolean;
   } = $props();
 
   const outcomeText = { won: 'gewonnen', lost: 'verloren', draw: 'gelijk' } as const;
@@ -47,7 +50,7 @@
         won: c.outcome === 'won',
         neutral: c.neutral,
         // A match of two other clubs opens on the pages of the home club: that club has the live data.
-        href: bye || !opens(c, isPublic()) ? '' : c.neutral ? urls.matchAt(r.homeClub, r.matchId) : urls.match(r.matchId),
+        href: bye || !opens(c, isPublic()) ? '' : c.neutral ? urls.matchAt(r.homeClub, r.matchId, viaDivision) : urls.match(r.matchId, viaDivision),
         home,
         away,
         ownHome,
