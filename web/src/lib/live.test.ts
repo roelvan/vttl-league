@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { custom } from './sheet/create';
-import { liveView, person, tally, lineup, rankValue, letter } from './live';
+import { liveView, person, shortName, tally, lineup, rankValue, letter } from './live';
 import { nightCard } from './night';
 import { getSystem } from './sheet/systems';
 import type { Sheet } from './sheet/types';
@@ -20,11 +20,15 @@ const win = (h: boolean) => (h ? [{ l: '11', r: '5' }, { l: '11', r: '5' }, { l:
 const pad = (sets: { l: string; r: string }[]) => [...sets, ...Array.from({ length: 5 - sets.length }, () => ({ l: '', r: '' }))];
 
 describe('person', () => {
-  it('splits VTTL-style names', () => {
+  it('splits VTTL-style names and formats shortName with first initial', () => {
     expect(person('DEBRUYNE Jonas', 'C4')).toEqual({ full: 'Jonas Debruyne', last: 'Debruyne', initial: 'J.', ranking: 'C4' });
+    expect(shortName(person('DEBRUYNE Jonas', 'C4'))).toBe('J. Debruyne');
     expect(person('VAN DEN BROECK Anne-Sophie').full).toBe('Anne-Sophie Van Den Broeck');
+    expect(shortName(person('VAN DEN BROECK Anne-Sophie'))).toBe('A. Van Den Broeck');
     expect(person('').full).toBe('');
+    expect(shortName(person(''))).toBe('');
     expect(person('Jan').last).toBe('Jan');
+    expect(shortName(person('Jan'))).toBe('Jan');
   });
 });
 
@@ -107,6 +111,8 @@ describe('liveView', () => {
     expect(dbl.home.label).toBe('1/3');
     expect(dbl.home.people).toHaveLength(2);
     expect(v.needed).toBe(6);
+    const dblRow = tally(s, v, 'home').find((r) => r.label === 'D')!;
+    expect(dblRow.person.full).toBe('A. P0 A / C. P2 C');
   });
 });
 

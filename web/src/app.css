@@ -145,8 +145,9 @@ a.row-btn { text-decoration: none; }
 .chip.board-link { color: var(--win); border-color: color-mix(in srgb, var(--win) 40%, transparent); }
 button.chip { cursor: pointer; }
 .chip svg { width: 14px; height: 14px; }
-.wave { animation: pulse 2.4s ease-in-out infinite; }
-.wave.outer { animation-delay: 0.4s; }
+/* Lucide "radio": paths 1 and 4 are the inner waves, 2 and 3 the outer waves. */
+.icon-board path { animation: pulse 2.4s ease-in-out infinite; }
+.icon-board path:nth-child(2), .icon-board path:nth-child(3) { animation-delay: 0.4s; }
 
 /* Home / away mark: a colour bar, no letter. */
 .letter { flex: none; width: 4px; height: 26px; border-radius: 2px; }
@@ -303,12 +304,15 @@ button.gbox:hover { background: color-mix(in srgb, var(--fg) 8%, var(--surface-2
 .gbox.edit input::selection { background: transparent; color: var(--fg); }
 .gbox .playing { display: block; font: 700 11px/20px var(--font); letter-spacing: 0.03em; text-transform: uppercase; color: var(--live); }
 .court-idle { padding: 18px 14px; color: var(--muted); font-size: 15px; }
-.court-f { display: grid; gap: 10px; padding: 12px 14px; border-top: 1px solid var(--line); background: var(--surface-2); font-size: 15px; color: var(--muted); font-weight: 600; margin-top: auto; }
+.court-act { padding: 0 14px 14px; margin-top: auto; }
+.court-act .btn { width: 100%; }
+.court-act .btns { display: flex; flex-wrap: wrap; gap: 8px; }
+/* Grow from the label width and never wrap a label; icon-only detach stays compact next to them. */
+.court-act .btns .btn { flex: 1 1 auto; width: auto; white-space: nowrap; padding: 10px 10px; gap: 6px; font-size: 14px; }
+.court-act .btns .icon-btn { flex: none; width: 44px; padding: 0; }
+.court-f { padding: 10px 14px; border-top: 1px solid var(--line); background: var(--surface-2); font-size: 14px; color: var(--muted); font-weight: 600; }
+.court-idle + .court-f { margin-top: auto; }
 .court-f b { color: var(--fg); }
-.court-f .btn { width: 100%; }
-.court-f .btns { display: flex; flex-wrap: wrap; gap: 8px; }
-/* Grow from the label width and never wrap a label; a row that is too narrow stacks the buttons. */
-.court-f .btns .btn { flex: 1 1 auto; width: auto; white-space: nowrap; }
 
 /* ------------------------------------------------------------------ match order tiles */
 .order { display: grid; grid-template-columns: minmax(0, 470px); gap: 10px; padding: 0 16px 16px; }
@@ -833,7 +837,7 @@ pre.mono { white-space: pre-wrap; word-break: break-all; }
   .club-chip { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .seg.live, .chip.live::before, .wave, .mini i.live, .sk { animation: none; }
+  .seg.live, .chip.live::before, .icon-board path, .mini i.live, .sk { animation: none; }
   .spinner { animation-duration: 2.4s; }
 }
 
@@ -851,7 +855,7 @@ pre.mono { white-space: pre-wrap; word-break: break-all; }
 .tmo.zero { animation: pulse 1.4s infinite; }
 .tmo.compact { font-size: 12px; padding: 2px 6px; gap: 3px; text-transform: none; letter-spacing: 0; }
 /* The team took its timeout: same mark for both teams, in the text colour (white on dark). */
-.tmo-used { flex: none; display: block; fill: var(--fg); }
+.tmo-used { flex: none; display: flex; color: var(--fg); }
 .chip.moment { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
 .tm-tmo { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 14px; font-weight: 600; color: var(--muted); }
 

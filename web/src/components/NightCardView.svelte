@@ -4,7 +4,7 @@
   import { urls } from '../lib/nav';
   import { link } from '../lib/router.svelte';
   import { boards, boardFor, deviceAlias } from '../lib/boards.svelte';
-  import type { GameSide } from '../lib/live';
+  import { shortName, type GameSide } from '../lib/live';
   import TimeoutBadge from './match/TimeoutBadge.svelte';
   import LineupDuels from './LineupDuels.svelte';
   import Icon from './Icon.svelte';
@@ -65,7 +65,7 @@
         : [g.home.sets, g.away.sets];
       const side = (s: GameSide, cls: 'h' | 'a', i: 0 | 1) => ({
         cls,
-        name: (s.people.length === 1 ? s.people[0].full : s.people.map((p) => p.last).join(' / ')) || '–',
+        name: (s.people.length === 1 ? s.people[0].full : s.people.map(shortName).join(' / ')) || '–',
         rank: s.people.length === 1 ? s.people[0].ranking : '',
         one: s.people.length === 1 && s.people[0].id ? s.people[0] : null,
         sets: sets[i],

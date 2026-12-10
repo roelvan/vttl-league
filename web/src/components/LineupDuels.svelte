@@ -2,7 +2,7 @@
   // The line-ups of a match, one column per team. A player in focus (pointer, keyboard or a
   // click that keeps it on) shows the result against each opponent: green = won, red = lost.
   // Used in the club night cards (compact) and in the Spelers card of the match page (`full`).
-  import type { LineRow, Person, Side } from '../lib/live';
+  import { shortName, type LineRow, type Person, type Side } from '../lib/live';
   import { tone } from '../lib/viewer.svelte';
   import Icon from './Icon.svelte';
 
@@ -42,8 +42,7 @@
   }
 
   /** "R. Vaneyghen": the initial and the surname. */
-  const short = (r: LineRow) =>
-    (r.double || full ? r.person.full : [r.person.initial, r.person.last].filter(Boolean).join(' ')) || '–';
+  const short = (r: LineRow) => (r.double || full ? r.person.full : shortName(r.person)) || '–';
   const fullName = (r: LineRow) => (r.double ? `Dubbel ${r.person.full}` : r.person.full || 'Nog niet opgesteld');
 
   /** For a screen reader: the same data as the colours. */

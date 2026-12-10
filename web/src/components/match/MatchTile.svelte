@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { GameView, GameSide, Person, Side } from '../../lib/live';
+  import { shortName, type GameView, type GameSide, type Person, type Side } from '../../lib/live';
   import type { LiveGame } from '../../lib/boards.svelte';
   import Icon from '../Icon.svelte';
   import TimeoutBadge from './TimeoutBadge.svelte';
@@ -71,7 +71,7 @@
   {:else if people.length === 1}
     {people[0].full}
   {:else}
-    {people.map((p) => p.last).join(' / ')}
+    {people.map(shortName).join(' / ')}
   {/if}
 {/snippet}
 

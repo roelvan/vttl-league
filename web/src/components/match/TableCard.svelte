@@ -3,7 +3,7 @@
   import Icon from '../Icon.svelte';
   import TimeoutBadge from './TimeoutBadge.svelte';
   import TimeoutUsed from './TimeoutUsed.svelte';
-  import type { TableView, GameView, GameSide, BoardLive, Person, Side } from '../../lib/live';
+  import { shortName, type TableView, type GameView, type GameSide, type BoardLive, type Person, type Side } from '../../lib/live';
   import type { SetScore } from '../../lib/sheet/types';
   import type { MatchSystem } from '../../lib/sheet/systems';
   import { setWinner, isEmptySet } from '../../lib/sheet/score';
@@ -154,7 +154,7 @@
   /** The sides in the order on screen. */
   const first = $derived((flip ? g?.away : g?.home)!);
   const second = $derived((flip ? g?.home : g?.away)!);
-  const names = (s: GameSide) => s.people.map((p) => p.last).join(' / ') || '–';
+  const names = (s: GameSide) => s.people.map(shortName).join(' / ') || '–';
 </script>
 
 {#snippet prow(side: GameSide, cls: 'h' | 'a', i: 0 | 1)}
@@ -274,32 +274,39 @@
     <p class="court-idle">{table.next ? 'Nog niet begonnen.' : 'Alle wedstrijden op deze tafel zijn gespeeld.'}</p>
   {/if}
 
-  <div class="court-f">
-    {#if table.next}<span>Volgende: <b>{names(flip ? table.next.away : table.next.home)} – {names(flip ? table.next.home : table.next.away)}</b></span>{/if}
-    {#if g && editable}
-      {#if table.device && onsend}
-        <div class="btns">
-          <button class="btn" class:ghost={linked} type="button" onclick={send}>
-            <Icon name="send" />{linked ? 'Opnieuw sturen' : 'Naar scorebord'}
-          </button>
-          {#if linked && pts && onstats}
-            <button class="btn ghost" type="button" onclick={() => onstats(g)}><Icon name="stats" />Statistieken</button>
-          {:else}
-            <button class="btn ghost" type="button" onclick={() => onenter(g)}>Score</button>
-          {/if}
-          {#if linked && onunlink}
-            <button class="btn ghost" type="button" onclick={unlink} title="Scorebord loskoppelen">
-              <Icon name="unlink" />Loskoppelen
+  {#if g}
+    <div class="court-act">
+      {#if editable}
+        {#if table.device && onsend}
+          <div class="btns">
+            <button class="btn" class:ghost={linked} type="button" onclick={send}>
+              <Icon name="send" />{linked ? 'Opnieuw sturen' : 'Naar scorebord'}
             </button>
-          {/if}
-        </div>
+            {#if linked && pts && onstats}
+              <button class="btn ghost" type="button" onclick={() => onstats(g)}><Icon name="stats" />Statistieken</button>
+            {:else}
+              <button class="btn ghost" type="button" onclick={() => onenter(g)}>Score</button>
+            {/if}
+            {#if linked && onunlink}
+              <button class="btn ghost icon-btn" type="button" onclick={unlink} aria-label="Scorebord loskoppelen" title="Scorebord loskoppelen">
+                <Icon name="unlink" />
+              </button>
+            {/if}
+          </div>
+        {:else}
+          <button class="btn" type="button" onclick={() => onenter(g)}><Icon name="plus" />Score invoeren</button>
+        {/if}
+      {:else if linked && pts && onstats}
+        <button class="btn ghost" type="button" onclick={() => onstats(g)}><Icon name="stats" />Statistieken</button>
       {:else}
-        <button class="btn" type="button" onclick={() => onenter(g)}><Icon name="plus" />Score invoeren</button>
+        <button class="btn ghost" type="button" onclick={() => onenter(g)}>Details</button>
       {/if}
-    {:else if g && linked && pts && onstats}
-      <button class="btn ghost" type="button" onclick={() => onstats(g)}><Icon name="stats" />Statistieken</button>
-    {:else if g}
-      <button class="btn ghost" type="button" onclick={() => onenter(g)}>Details</button>
-    {/if}
-  </div>
+    </div>
+  {/if}
+
+  {#if table.next}
+    <div class="court-f">
+      <span>Volgende: <b>{names(flip ? table.next.away : table.next.home)} – {names(flip ? table.next.home : table.next.away)}</b></span>
+    </div>
+  {/if}
 </article>

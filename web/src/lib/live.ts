@@ -99,6 +99,9 @@ export function person(name: string, ranking = '', computerNumber = ''): Person 
   return Number.isInteger(id) && id > 0 ? { ...p, id } : p;
 }
 
+/** "J. Debruyne": first-name initial with dot + surname, never just the surname when a first name is known. */
+export const shortName = (p: Pick<Person, 'initial' | 'last'>) => [p.initial, p.last].filter(Boolean).join(' ');
+
 function named(name: string, ranking: string): Person {
   const t = name.trim().split(/\s+/).filter(Boolean);
   if (!t.length) return { full: '', last: '', initial: '', ranking };
@@ -106,7 +109,7 @@ function named(name: string, ranking: string): Person {
   while (i < t.length - 1 && /\p{L}/u.test(t[i]) && t[i] === t[i].toUpperCase()) i++;
   const last = titleCase(i ? t.slice(0, i).join(' ') : t.at(-1)!);
   const first = i ? t.slice(i).join(' ') : t.slice(0, -1).join(' ');
-  return { full: first ? `${first} ${last}` : last, last, initial: first ? `${first[0]}.` : '', ranking };
+  return { full: first ? `${first} ${last}` : last, last, initial: first ? `${first[0].toUpperCase()}.` : '', ranking };
 }
 
 const HOME_LETTERS = 'ABCD';
@@ -281,7 +284,7 @@ export function tally(sheet: Sheet, view: LiveView, side: Side): TallyRow[] {
     const people = slotPeople(sheet, sys, side, si);
     const p =
       slot.kind === 'double'
-        ? { full: people.map((x) => x.last).join(' / ') || 'Dubbel', last: 'Dubbel', initial: '', ranking: '' }
+        ? { full: people.map(shortName).join(' / ') || 'Dubbel', last: 'Dubbel', initial: '', ranking: '' }
         : (people[0] ?? person(''));
     const doubles =
       slot.kind === 'single'

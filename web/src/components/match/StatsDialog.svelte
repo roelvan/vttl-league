@@ -3,7 +3,7 @@
   // stored point sequence. Same numbers as vttl-api (see lib/boardStats.ts).
   import Dialog from '../../dialogs/Dialog.svelte';
   import MatchTile from './MatchTile.svelte';
-  import type { GameView, GameSide } from '../../lib/live';
+  import { shortName, type GameView, type GameSide } from '../../lib/live';
   import type { LiveGame, Play } from '../../lib/boards.svelte';
   import { clock, playStats, servePct, type SideStats } from '../../lib/boardStats';
   import { now } from '../../lib/clock.svelte';
@@ -41,7 +41,7 @@
   let picked = $state<number | null>(null);
   const set = $derived(playedSets.find((x) => x.index === picked) ?? playedSets[playedSets.length - 1] ?? null);
 
-  const short = (s: GameSide) => s.people.map((p) => p.last).join(' / ') || s.label || '–';
+  const short = (s: GameSide) => s.people.map(shortName).join(' / ') || s.label || '–';
   const names = $derived([short(game.home), short(game.away)] as const);
 
   /** v = what is shown, n = the number that decides who is best (bold). */
