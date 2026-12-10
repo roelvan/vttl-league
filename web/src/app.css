@@ -162,6 +162,9 @@ button.chip { cursor: pointer; }
 .banner.warn { border-color: color-mix(in srgb, var(--warn) 45%, transparent); color: var(--warn); }
 .banner.live { border-color: color-mix(in srgb, var(--live) 45%, transparent); color: var(--live); }
 .banner svg { width: 20px; height: 20px; flex: none; }
+details.banner { display: block; }
+details.banner > summary { cursor: pointer; }
+details.banner > .errors { margin: 8px 0 0; padding-left: 34px; }
 .offline-banner { background: color-mix(in srgb, var(--warn) 15%, var(--bg)); color: var(--warn); padding: 8px 16px; text-align: center; font-weight: 600; font-size: 15px; }
 .empty { padding: 32px 16px; text-align: center; color: var(--muted); display: grid; gap: 8px; justify-items: center; }
 .empty h2 { color: var(--fg); font-size: 20px; }
