@@ -3,7 +3,7 @@
 import { api } from './api';
 import { todayIso } from './format';
 import { isWithdrawn } from './night';
-import { onServerEvent } from './workspace.svelte';
+import { onServerEvent, watchDivision } from './workspace.svelte';
 import type { DivisionView, RankingEntry } from './types';
 
 /** Live/unvalidated weeks refresh at most once per minute (fallback alongside WebSocket push). */
@@ -85,6 +85,7 @@ export function followDivision(club: string, division: number, week: string | nu
 
   const syncTimer = () => {
     const need = shouldPollDivision(current);
+    watchDivision(need && current ? division : null, need && current ? current.week : null);
     if (need && !timer) timer = setInterval(load, REFRESH_MS);
     else if (!need && timer) {
       clearInterval(timer);
@@ -131,6 +132,7 @@ export function followDivision(club: string, division: number, week: string | nu
   return () => {
     stop = true;
     clearInterval(timer);
+    watchDivision(null, null);
     unsub();
     document.removeEventListener('visibilitychange', onVisible);
   };

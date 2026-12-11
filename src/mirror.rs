@@ -75,8 +75,9 @@ pub const TTL_LIVE: Duration = Duration::from_secs(60);
 pub const TTL_LIVE_CLUB_RANK: Duration = Duration::from_secs(5 * 60);
 pub const TTL_UNVALIDATED: Duration = Duration::from_secs(15 * 60);
 pub const TTL_FUTURE_SOON: Duration = Duration::from_secs(30 * 60);
-pub const TTL_FUTURE_FAR: Duration = Duration::from_secs(6 * 3600);
-pub const TTL_FINAL_PAST: Duration = Duration::from_secs(24 * 3600);
+pub const TTL_FUTURE_FAR: Duration = Duration::from_secs(24 * 3600);
+/// Past validated weeks: demand-driven background diff at most once per 7 days.
+pub const TTL_FINAL_PAST: Duration = Duration::from_secs(7 * 24 * 3600);
 pub const TTL_SEASON_LIVE: Duration = Duration::from_secs(10 * 60);
 
 const OPEN_BEFORE: i64 = 15 * 60;
@@ -175,7 +176,14 @@ pub fn club_season_ttl(summaries: &[MatchSummary], now_s: i64) -> Duration {
     if has_past_open {
         return TTL_UNVALIDATED;
     }
-    TTL_FUTURE_FAR
+    // Current upcoming week (within 7 days) vs quiet season: check weekly on demand.
+    let min_future = summaries.iter().filter(|s| !s.m.is_bye && s.m.date > today).map(|s| s.m.date.as_str()).min();
+    if let Some(d) = min_future
+        && matches!(day_diff(d, &today), Some(diff) if diff <= 7)
+    {
+        return TTL_FUTURE_FAR; // 24 h for upcoming week schedule shifts
+    }
+    TTL_FINAL_PAST
 }
 
 /// Revalidation cooldown for a division's standings, based on the division's known matches.
@@ -939,6 +947,74 @@ pub async fn division_ranking(
 
 // ---------------------------------------------------------------- background revalidators + WS push
 
+/// Lightweight calendar-diff for a club: fetches the season WITHOUT `WithDetails` (~5-10x smaller),
+/// upserts heads (preserving existing `details_json`), and fetches `WithDetails=true` ONLY for the
+/// specific days where a match actually changed and needs details.
+pub async fn sync_club_calendar_diff(app: &Arc<App>, creds: Option<&Creds>, season: i64, club: &str) -> Result<Vec<TeamMatch>> {
+    let (at, heads) = app.tabt.fetch_club_calendar(creds, season, club).await?;
+    let mut changed = app.db.upsert_matches(season, at, &heads)?;
+    let scope = scope_club_season(season, club);
+    app.db.touch_sync(&scope, at, !changed.is_empty())?;
+
+    // Only fetch full details for days that actually had a played/changed match.
+    let mut detail_days: Vec<String> = changed
+        .iter()
+        .filter(|m| !m.is_bye && !m.date.is_empty() && !m.score.is_empty() && !m.is_home_withdrawn && !m.is_away_withdrawn)
+        .map(|m| m.date.clone())
+        .collect();
+    detail_days.sort();
+    detail_days.dedup();
+
+    for day in detail_days {
+        match app.tabt.fetch_day(creds, season, club, &day).await {
+            Ok((day_at, day_matches)) => {
+                let day_changed = app.db.upsert_matches(season, day_at, &day_matches)?;
+                let _ = app.db.touch_sync(&scope_club_day(season, club, &day), day_at, !day_changed.is_empty());
+                for m in day_changed {
+                    if let Some(pos) = changed.iter().position(|c| c.match_id == m.match_id) {
+                        changed[pos] = m;
+                    } else {
+                        changed.push(m);
+                    }
+                }
+            }
+            Err(e) => tracing::warn!(club, day, "calendar-diff detail fetch failed: {e:#}"),
+        }
+    }
+    Ok(changed)
+}
+
+/// Refreshes one division week from VTTL, upserts into SQLite, and pushes `"division"`,
+/// `"vttl"`, and `"ranking"` updates ONLY if something changed. Returns the changed matches.
+pub async fn refresh_division_week_now(
+    app: &Arc<App>,
+    creds: Option<&Creds>,
+    season: i64,
+    division_id: i64,
+    week: &str,
+    notify_club: &str,
+) -> Result<Vec<TeamMatch>> {
+    let scope = scope_div_week(season, division_id, week);
+    let (at, matches) = app.tabt.fetch_division_week(creds, season, division_id, week).await?;
+    let changed = app.db.upsert_matches(season, at, &matches)?;
+    app.db.touch_sync(&scope, at, !changed.is_empty())?;
+    if !changed.is_empty() {
+        tracing::debug!(division_id, week, matches = changed.len(), "mirror div week changed");
+        let clubs = clubs_of(&matches, notify_club);
+        push_division_changed(app, &clubs, division_id, week);
+        for c in &clubs {
+            let mine: Vec<TeamMatch> =
+                changed.iter().filter(|m| same_club(&m.home_club, c) || same_club(&m.away_club, c)).cloned().collect();
+            if !mine.is_empty() {
+                push_club_changes(app, season, c, &mine).await;
+            }
+        }
+        let rscope = scope_div_rank(division_id);
+        spawn_div_rank_refresh(app, creds.cloned(), season, division_id, notify_club.to_string(), rscope);
+    }
+    Ok(changed)
+}
+
 fn spawn_club_season_refresh(app: &Arc<App>, creds: Option<Creds>, season: i64, club: String, scope: String) {
     if !app.mirror.try_start_bg(&scope) {
         return;
@@ -946,19 +1022,14 @@ fn spawn_club_season_refresh(app: &Arc<App>, creds: Option<Creds>, season: i64, 
     let app = app.clone();
     tokio::spawn(async move {
         let _g = BgGuard { state: &app.mirror, scope: scope.clone() };
-        match app.tabt.fetch_club_matches(creds.as_ref(), season, &club).await {
-            Ok((at, matches)) => {
-                match app.db.upsert_matches(season, at, &matches) {
-                    Ok(changed) => {
-                        let _ = app.db.touch_sync(&scope, at, !changed.is_empty());
-                        if !changed.is_empty() {
-                            push_club_changes(&app, season, &club, &changed).await;
-                        }
-                    }
-                    Err(e) => tracing::warn!(club, "mirror upsert club season: {e:#}"),
+        match sync_club_calendar_diff(&app, creds.as_ref(), season, &club).await {
+            Ok(changed) => {
+                if !changed.is_empty() {
+                    push_club_changes(&app, season, &club, &changed).await;
+                    refresh_rankings_for(&app, creds, season, &club, &changed);
                 }
             }
-            Err(e) => tracing::warn!(club, "background club season refresh failed: {e:#}"),
+            Err(e) => tracing::warn!(club, "background club calendar-diff failed: {e:#}"),
         }
     });
 }
@@ -1027,30 +1098,8 @@ fn spawn_div_week_refresh(
     let app = app.clone();
     tokio::spawn(async move {
         let _g = BgGuard { state: &app.mirror, scope: scope.clone() };
-        match app.tabt.fetch_division_week(creds.as_ref(), season, division_id, &week).await {
-            Ok((at, matches)) => match app.db.upsert_matches(season, at, &matches) {
-                Ok(changed) => {
-                    let _ = app.db.touch_sync(&scope, at, !changed.is_empty());
-                    if !changed.is_empty() {
-                        tracing::debug!(division_id, week, matches = changed.len(), "mirror bg div week changed");
-                        let clubs = clubs_of(&matches, &notify_club);
-                        push_division_changed(&app, &clubs, division_id, &week);
-                        // Also push club-level "vttl" updates to any club watching these matches.
-                        for c in &clubs {
-                            let mine: Vec<TeamMatch> =
-                                changed.iter().filter(|m| same_club(&m.home_club, c) || same_club(&m.away_club, c)).cloned().collect();
-                            if !mine.is_empty() {
-                                push_club_changes(&app, season, c, &mine).await;
-                            }
-                        }
-                        // Standings likely changed too: refresh in background.
-                        let rscope = scope_div_rank(division_id);
-                        spawn_div_rank_refresh(&app, creds, season, division_id, notify_club, rscope);
-                    }
-                }
-                Err(e) => tracing::warn!(division_id, week, "mirror upsert div week: {e:#}"),
-            },
-            Err(e) => tracing::warn!(division_id, week, "background division week refresh failed: {e:#}"),
+        if let Err(e) = refresh_division_week_now(&app, creds.as_ref(), season, division_id, &week, &notify_club).await {
+            tracing::warn!(division_id, week, "background division week refresh failed: {e:#}");
         }
     });
 }

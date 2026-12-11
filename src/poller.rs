@@ -42,7 +42,8 @@ const OPEN_BEFORE: i64 = 15 * 60;
 const CLOSE_AFTER: i64 = 5 * 3600;
 const FAST: i64 = 60;
 const SLOW: i64 = 300;
-const SEASON_EVERY: i64 = 86400;
+/// Lightweight calendar-diff for a club season runs at most once a week (cold clubs seed once).
+const SEASON_EVERY: i64 = 7 * 86400;
 const CHECK_LATER: i64 = 3600;
 const MORNING: &str = "08:00";
 /// After a failed call: wait 1, 2, 4 ... minutes, at most 15.
@@ -52,40 +53,104 @@ fn backoff(failures: u32) -> i64 {
 
 // ---------------------------------------------------------------- watchers
 
-/// How many WebSockets are open for each club.
+/// How many WebSockets are open for each club, and which live division weeks are watched.
 #[derive(Default, Clone)]
-pub struct Watchers(Arc<Mutex<HashMap<String, usize>>>);
+pub struct Watchers {
+    clubs: Arc<Mutex<HashMap<String, usize>>>,
+    /// (division_id, week, club) -> active watcher count.
+    divisions: Arc<Mutex<HashMap<(i64, String, String), usize>>>,
+}
 
-/// One open WebSocket. Dropping it ends the watch.
+/// One open WebSocket. Dropping it ends the club watch.
 pub struct Watching {
     all: Watchers,
     club: String,
 }
 
+/// One active Division Page watch on a WebSocket. Dropping it ends the division watch.
+pub struct WatchingDivision {
+    all: Watchers,
+    key: (i64, String, String),
+}
+
 impl Watchers {
     pub fn enter(&self, club: &str) -> Watching {
-        *self.0.lock().unwrap().entry(club.to_string()).or_default() += 1;
+        *self.clubs.lock().unwrap().entry(club.to_string()).or_default() += 1;
         Watching { all: self.clone(), club: club.to_string() }
     }
 
+    pub fn watch_division(&self, division_id: i64, week: &str, club: &str) -> WatchingDivision {
+        let key = (division_id, week.to_string(), club.to_string());
+        *self.divisions.lock().unwrap().entry(key.clone()).or_default() += 1;
+        WatchingDivision { all: self.clone(), key }
+    }
+
     fn clubs(&self) -> Vec<String> {
-        self.0.lock().unwrap().keys().cloned().collect()
+        self.clubs.lock().unwrap().keys().cloned().collect()
     }
 
     fn any(&self, club: &str) -> bool {
-        self.0.lock().unwrap().contains_key(club)
+        self.clubs.lock().unwrap().contains_key(club)
+    }
+
+    /// Unique `(division_id, week, representative_club)` tuples currently watched.
+    fn watched_divisions(&self) -> Vec<(i64, String, String)> {
+        let map = self.divisions.lock().unwrap();
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for (div, week, club) in map.keys() {
+            if seen.insert((*div, week.as_str())) {
+                out.push((*div, week.clone(), club.clone()));
+            }
+        }
+        out
     }
 }
 
 impl Drop for Watching {
     fn drop(&mut self) {
-        let mut m = self.all.0.lock().unwrap();
+        let mut m = self.all.clubs.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(n) = m.get_mut(&self.club) {
             *n -= 1;
             if *n == 0 {
                 m.remove(&self.club);
             }
         }
+    }
+}
+
+impl Drop for WatchingDivision {
+    fn drop(&mut self) {
+        let mut m = self.all.divisions.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = m.get_mut(&self.key) {
+            *n -= 1;
+            if *n == 0 {
+                m.remove(&self.key);
+            }
+        }
+    }
+}
+
+/// Handles a lightweight client WebSocket `"watch"` / `"unwatch"` message for live division pages.
+/// `poll_division` only polls divisions already mirrored in SQLite and currently live/unvalidated,
+/// so bogus ids from public clients can never trigger VTTL calls.
+pub fn handle_ws_watch(watchers: &Watchers, club: &str, text: &str, slot: &mut Option<WatchingDivision>) {
+    if text.len() > 256 {
+        return;
+    }
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else { return };
+    match v.get("type").and_then(|t| t.as_str()) {
+        Some("watch") => {
+            let div = v.get("divisionId").and_then(|x| x.as_i64()).unwrap_or(0);
+            let week = v.get("week").and_then(|x| x.as_str()).unwrap_or("");
+            if div > 0 && !week.is_empty() && week.len() <= 8 && week.chars().all(|c| c.is_ascii_alphanumeric()) {
+                *slot = Some(watchers.watch_division(div, week, club));
+            } else {
+                *slot = None;
+            }
+        }
+        Some("unwatch") => *slot = None,
+        _ => {}
     }
 }
 
@@ -133,29 +198,40 @@ fn logins(app: &App, club: &str, turn: usize) -> Vec<Option<Creds>> {
 
 #[derive(Clone, Copy)]
 enum What<'a> {
-    Season,
+    /// First-ever seed of a club: full season with details.
+    SeasonSeed,
+    /// Periodic weekly check: lightweight calendar without details + targeted day fetch on diff.
+    CalendarDiff,
+    /// Single match day with details (live evening / post-match / after upload).
     Day(&'a str),
 }
 
-/// Gets the season or one day of a club from VTTL, with the first login that VTTL accepts,
-/// and upserts the answer into the SQLite mirror. Returns the matches whose content changed.
-async fn fetch(app: &App, club: &str, season: i64, turn: usize, what: What<'_>) -> anyhow::Result<Vec<TeamMatch>> {
+/// Gets the season, lightweight calendar-diff, or one day of a club from VTTL, with the first
+/// login that VTTL accepts, and upserts the answer into the SQLite mirror. Returns changed matches.
+async fn fetch(app: &Arc<App>, club: &str, season: i64, turn: usize, what: What<'_>) -> anyhow::Result<Vec<TeamMatch>> {
     let mut last = None;
     for c in logins(app, club, turn) {
-        let r = match what {
-            What::Season => app.tabt.fetch_club_matches(c.as_ref(), season, club).await,
-            What::Day(day) => app.tabt.fetch_day(c.as_ref(), season, club, day).await,
+        let r: anyhow::Result<Vec<TeamMatch>> = match what {
+            What::SeasonSeed => match app.tabt.fetch_club_matches(c.as_ref(), season, club).await {
+                Ok((at, matches)) => {
+                    let changed = app.db.upsert_matches(season, at, &matches)?;
+                    app.db.touch_sync(&mirror::scope_club_season(season, club), at, !changed.is_empty())?;
+                    Ok(changed)
+                }
+                Err(e) => Err(e),
+            },
+            What::CalendarDiff => mirror::sync_club_calendar_diff(app, c.as_ref(), season, club).await,
+            What::Day(day) => match app.tabt.fetch_day(c.as_ref(), season, club, day).await {
+                Ok((at, matches)) => {
+                    let changed = app.db.upsert_matches(season, at, &matches)?;
+                    app.db.touch_sync(&mirror::scope_club_day(season, club, day), at, !changed.is_empty())?;
+                    Ok(changed)
+                }
+                Err(e) => Err(e),
+            },
         };
         match r {
-            Ok((at, matches)) => {
-                let changed = app.db.upsert_matches(season, at, &matches)?;
-                let scope = match what {
-                    What::Season => mirror::scope_club_season(season, club),
-                    What::Day(day) => mirror::scope_club_day(season, club, day),
-                };
-                app.db.touch_sync(&scope, at, !changed.is_empty())?;
-                return Ok(changed);
-            }
+            Ok(changed) => return Ok(changed),
             Err(e) if e.downcast_ref::<xml::Fault>().is_some() => {
                 tracing::debug!(club, account = c.as_ref().map(|c| c.account.as_str()).unwrap_or("-"), "vttl refused: {e:#}");
                 last = Some(e);
@@ -270,18 +346,30 @@ struct ClubState {
     complete_since: HashMap<String, i64>,
 }
 
+#[derive(Default)]
+struct DivState {
+    turn: usize,
+    failures: u32,
+    retry_at: i64,
+}
+
 pub async fn run(app: Arc<App>) {
     tokio::time::sleep(Duration::from_secs(15)).await;
     let mut states: HashMap<String, ClubState> = HashMap::new();
+    let mut div_states: HashMap<(i64, String), DivState> = HashMap::new();
     loop {
-        if let Err(e) = tick(&app, &mut states).await {
+        if let Err(e) = tick(&app, &mut states, &mut div_states).await {
             tracing::warn!("vttl poll: {e:#}");
         }
         tokio::time::sleep(TICK).await;
     }
 }
 
-async fn tick(app: &Arc<App>, states: &mut HashMap<String, ClubState>) -> anyhow::Result<()> {
+async fn tick(
+    app: &Arc<App>,
+    states: &mut HashMap<String, ClubState>,
+    div_states: &mut HashMap<(i64, String), DivState>,
+) -> anyhow::Result<()> {
     let mut clubs = app.db.session_clubs()?;
     for c in app.watchers.clubs() {
         if !clubs.contains(&c) {
@@ -289,7 +377,9 @@ async fn tick(app: &Arc<App>, states: &mut HashMap<String, ClubState>) -> anyhow
         }
     }
     states.retain(|c, _| clubs.contains(c));
-    if clubs.is_empty() {
+    let watched_divs = app.watchers.watched_divisions();
+    div_states.retain(|(d, w), _| watched_divs.iter().any(|(vd, vw, _)| vd == d && vw == w));
+    if clubs.is_empty() && watched_divs.is_empty() {
         return Ok(());
     }
     let season = app.tabt.current_season(None).await?;
@@ -308,17 +398,87 @@ async fn tick(app: &Arc<App>, states: &mut HashMap<String, ClubState>) -> anyhow
             }
         }
     }
+    for (div, week, club) in watched_divs {
+        let st = div_states.entry((div, week.clone())).or_default();
+        let now = db::now();
+        if now < st.retry_at {
+            continue;
+        }
+        match poll_division(app, season, div, &week, &club, now, st).await {
+            Ok(()) => st.failures = 0,
+            Err(e) => {
+                st.failures += 1;
+                st.retry_at = now + backoff(st.failures);
+                tracing::warn!(division_id = div, week, failures = st.failures, "vttl division poll: {e:#}");
+            }
+        }
+    }
     Ok(())
 }
 
+/// Polls a watched division week ONLY when it is live (60 s) or recently played & unvalidated
+/// (5 min). Past validated weeks and future weeks are never proactively polled.
+async fn poll_division(
+    app: &Arc<App>,
+    season: i64,
+    division_id: i64,
+    week: &str,
+    club: &str,
+    now: i64,
+    st: &mut DivState,
+) -> anyhow::Result<()> {
+    let matches = app.db.division_week_matches(season, division_id, week)?;
+    if matches.is_empty() {
+        return Ok(());
+    }
+    let raw: Vec<TeamMatch> = matches.into_iter().map(|mm| mm.m).collect();
+    let ttl = mirror::matches_ttl(&raw, now);
+    // Only proactively poll the live evening or unvalidated recent matches in the current play week.
+    let cadence = if ttl <= mirror::TTL_LIVE {
+        FAST
+    } else if ttl <= mirror::TTL_UNVALIDATED {
+        SLOW
+    } else {
+        return Ok(());
+    };
+    let scope = mirror::scope_div_week(season, division_id, week);
+    let last = app.db.get_sync(&scope)?.map(|x| x.0 / 1000).unwrap_or(0);
+    if now - last < cadence {
+        return Ok(());
+    }
+    st.turn += 1;
+    let mut last_err = None;
+    for c in logins(app, club, st.turn) {
+        match mirror::refresh_division_week_now(app, c.as_ref(), season, division_id, week, club).await {
+            Ok(changed) => {
+                tracing::debug!(division_id, week, changed = changed.len(), "vttl poll: division");
+                return Ok(());
+            }
+            Err(e) if e.downcast_ref::<xml::Fault>().is_some() => {
+                last_err = Some(e);
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Err(last_err.unwrap_or_else(|| anyhow::anyhow!("no login")))
+}
+
 async fn poll_club(app: &Arc<App>, club: &str, season: i64, now: i64, st: &mut ClubState) -> anyhow::Result<()> {
-    // The calendar: once a day, and the first time for a new club.
+    // Seed a new club once (with details), then run a lightweight calendar-diff at most once a week.
     let season_scope = mirror::scope_club_season(season, club);
     let mut season_sync = app.db.get_sync(&season_scope)?;
-    if season_sync.is_none_or(|(at, _)| now - at / 1000 >= SEASON_EVERY) {
+    if season_sync.is_none() {
         st.turn += 1;
-        let changed = fetch(app, club, season, st.turn, What::Season).await?;
-        tracing::debug!(club, changed = changed.len(), "vttl poll: season");
+        let changed = fetch(app, club, season, st.turn, What::SeasonSeed).await?;
+        tracing::debug!(club, changed = changed.len(), "vttl poll: season seed");
+        if !changed.is_empty() {
+            mirror::push_club_changes(app, season, club, &changed).await;
+        }
+        season_sync = app.db.get_sync(&season_scope)?;
+    } else if season_sync.is_some_and(|(at, _)| now - at / 1000 >= SEASON_EVERY) {
+        st.turn += 1;
+        let changed = fetch(app, club, season, st.turn, What::CalendarDiff).await?;
+        tracing::debug!(club, changed = changed.len(), "vttl poll: weekly calendar diff");
         if !changed.is_empty() {
             mirror::push_club_changes(app, season, club, &changed).await;
         }
@@ -469,6 +629,13 @@ mod tests {
         assert!(w.any("WVL154"));
         drop(b);
         assert!(!w.any("WVL154") && w.clubs().is_empty());
+
+        // Division watch lifecycle via WS messages.
+        let mut slot = None;
+        handle_ws_watch(&w, "WVL154", r#"{"type":"watch","divisionId":9533,"week":"11"}"#, &mut slot);
+        assert_eq!(w.watched_divisions(), vec![(9533, "11".to_string(), "WVL154".to_string())]);
+        handle_ws_watch(&w, "WVL154", r#"{"type":"unwatch"}"#, &mut slot);
+        assert!(w.watched_divisions().is_empty());
     }
 
     #[test]

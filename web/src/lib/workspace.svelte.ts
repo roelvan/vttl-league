@@ -605,6 +605,27 @@ let retry = 0;
 let retryTimer: ReturnType<typeof setTimeout> | undefined;
 /** How many times the connection of this path opened: a later open is a reconnect. */
 let opens = 0;
+/** Live division week currently viewed by this tab (sent over WS so the server polls it live). */
+let watchedDivision: { divisionId: number; week: string } | null = null;
+
+function sendWatch() {
+  if (!socket || socket.readyState !== WebSocket.OPEN) return;
+  try {
+    socket.send(
+      JSON.stringify(
+        watchedDivision ? { type: 'watch', divisionId: watchedDivision.divisionId, week: watchedDivision.week } : { type: 'unwatch' },
+      ),
+    );
+  } catch {}
+}
+
+/** Tells the server which live division week this tab is viewing (or null when leaving / past week). */
+export function watchDivision(divisionId: number | null, week: string | null) {
+  const next = divisionId && week ? { divisionId, week } : null;
+  if (watchedDivision?.divisionId === next?.divisionId && watchedDivision?.week === next?.week) return;
+  watchedDivision = next;
+  sendWatch();
+}
 
 /** Opens the live connection: the club's own, or the public one for a spectator. Safe to call again. */
 export function connect() {
@@ -630,6 +651,7 @@ export function connect() {
   s.onopen = async () => {
     retry = 0;
     ws.live = true;
+    sendWatch();
     // Catch up on what we missed while away, then send our own changes.
     if (opens++) {
       catchUpVttl(c);

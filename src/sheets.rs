@@ -306,6 +306,7 @@ pub async fn ws(State(app): State<Arc<App>>, u: User, upgrade: WebSocketUpgrade)
 
 async fn run_ws(app: Arc<App>, club: String, mut socket: WebSocket) {
     let _watching = app.watchers.enter(&club);
+    let mut _watching_div = None;
     let mut rx = app.events.subscribe();
     let mut ping = tokio::time::interval(std::time::Duration::from_secs(25));
     loop {
@@ -325,6 +326,7 @@ async fn run_ws(app: Arc<App>, club: String, mut socket: WebSocket) {
                 if socket.send(Message::Ping(Vec::new().into())).await.is_err() { break; }
             }
             msg = socket.recv() => match msg {
+                Some(Ok(Message::Text(t))) => crate::poller::handle_ws_watch(&app.watchers, &club, &t, &mut _watching_div),
                 Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
                 _ => {}
             },

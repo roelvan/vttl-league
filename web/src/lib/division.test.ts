@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('./workspace.svelte', () => ({ onServerEvent: () => () => {} }));
+vi.mock('./workspace.svelte', () => ({ onServerEvent: () => () => {}, watchDivision: () => {} }));
 
 import { shouldPollDivision } from './division';
 import type { DivisionView, MatchRow } from './types';

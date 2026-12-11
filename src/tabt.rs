@@ -726,6 +726,14 @@ impl Tabt {
         Ok((at, r.children("TeamMatchesEntries").map(team_match).collect()))
     }
 
+    /// Lightweight fetch of a club's season calendar WITHOUT `WithDetails` (~5-10x smaller).
+    /// Still returns Score, Date, Time, IsValidated, IsLocked, forfeits, and withdrawals.
+    pub async fn fetch_club_calendar(&self, c: Option<&Creds>, season: i64, club: &str) -> Result<(i64, Vec<TeamMatch>)> {
+        let r = self.call_fresh(c, "GetMatchesRequest", &season_calendar_fields(club, season)).await?;
+        let at = now_ms();
+        Ok((at, r.children("TeamMatchesEntries").map(team_match).collect()))
+    }
+
     /// Gets the matches of a club on one day ("2026-11-14") from VTTL now.
     #[cfg(test)]
     pub async fn refresh_day(&self, c: Option<&Creds>, season: i64, club: &str, day: &str) -> Result<()> {
@@ -916,6 +924,10 @@ impl Tabt {
 
 fn season_fields(club: &str, season: i64) -> [(&'static str, String); 3] {
     [("Club", club.into()), ("Season", season.to_string()), ("WithDetails", "true".into())]
+}
+
+fn season_calendar_fields(club: &str, season: i64) -> [(&'static str, String); 2] {
+    [("Club", club.into()), ("Season", season.to_string())]
 }
 
 fn day_fields(club: &str, season: i64, day: &str) -> [(&'static str, String); 5] {
