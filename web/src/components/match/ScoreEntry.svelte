@@ -296,7 +296,7 @@
       {#each order as side (side)}
         <button type="button" aria-label="{side === 'home' ? 'Thuisspeler' : 'Uitspeler'} WO: {names(side)}" onclick={() => quick(`${side}WO`)}>{side === 'home' ? 'Thuisspeler' : 'Uitspeler'} WO</button>
       {/each}
-      <button type="button" onclick={() => quick('clearAll')} disabled={boxes.every(isEmptySet)}>Alles wissen</button>
+      <button type="button" onclick={() => quick('clearAll')} disabled={boxes.every(isEmptySet)}><Icon name="trash" size={16} />Alles wissen</button>
     </div>
   {/if}
 

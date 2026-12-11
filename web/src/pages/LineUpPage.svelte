@@ -14,6 +14,8 @@
   import { titleCase } from '../lib/format';
   import type { MatchRow, Member } from '../lib/types';
   import type { Person, TableSetup } from '../lib/sheet/types';
+  import { emptyPerson, emptyPlayer } from '../lib/sheet/types';
+  import type { Op } from '../lib/sheet/ops';
 
   let { matchId, row }: { matchId: string; row: MatchRow | null } = $props();
 
@@ -77,6 +79,35 @@
     if (!sheet?.started) change(matchId, [{ p: ['started'], v: true }]);
     navigate(urls.match(matchId));
   }
+  /** Something to reset: the evening has started or a player, captain or double is chosen. */
+  const canReset = $derived(
+    !!sheet &&
+      (!!sheet.started ||
+        !!sheet.homeCaptain.computerNumber ||
+        !!sheet.awayCaptain.computerNumber ||
+        (['home', 'away'] as const).some((s) => sheet[s].players.some((p) => p.computerNumber) || sheet[s].doubles.some(Boolean) || sheet[s].substitutes.some((x) => x !== null))),
+  );
+
+  /** Clears the players, captains and doubles of both teams, and puts the evening back before the start. */
+  function reset() {
+    if (!sheet || anyResult) return;
+    if (!confirm('Opstelling resetten? De spelers, kapiteins en dubbels van beide ploegen worden gewist en de ontmoeting is niet meer gestart.')) return;
+    const ops: Op[] = [];
+    for (const side of ['home', 'away'] as const) {
+      const t = sheet[side];
+      ops.push({ p: [side, 'players'], v: t.players.map(() => emptyPlayer()) });
+      ops.push({ p: [side, 'doubles'], v: t.doubles.map(() => '') });
+      ops.push({ p: [side, 'substitutes'], v: t.substitutes.map(() => null) });
+    }
+    // The referee follows the home captain by default: clear it with the captain.
+    const cap = sheet.homeCaptain.computerNumber;
+    if (cap && sheet.chiefReferee.computerNumber === cap) ops.push({ p: ['chiefReferee'], v: emptyPerson() });
+    ops.push({ p: ['homeCaptain'], v: emptyPerson() }, { p: ['awayCaptain'], v: emptyPerson() });
+    ops.push({ p: ['started'], v: false });
+    change(matchId, ops);
+  }
+  /** Hidden for now: room commissioner, start and end hour, and address. Set to true to show them again. */
+  const SHOW_EXTRA_FIELDS = false;
   /** Enough rows for all lines of the text, at least 2. */
   const rowsFor = (s: string) => Math.max(2, (s ?? '').split('\n').length);
 </script>
@@ -87,12 +118,12 @@
   {#if !editable}
     <div class="banner"><Icon name="info" />Alleen lezen. Alleen leden van de thuisclub kunnen de opstelling wijzigen.</div>
   {:else if anyResult}
-    <div class="banner warn"><Icon name="warn" />De avond is begonnen. Een wijziging verandert de spelers van de wedstrijden die al gespeeld zijn niet mee: hun uitslag blijft op dezelfde plaats.</div>
+    <div class="banner warn"><Icon name="warn" />De ontmoeting is begonnen. Een wijziging verandert de spelers van de wedstrijden die al gespeeld zijn niet mee: hun uitslag blijft op dezelfde plaats.</div>
   {/if}
 
   <section class="card board">
     <div class="board-meta">
-      <span>{view.started ? 'Avond bezig' : 'Voor wedstrijd 1'}</span><span class="dot"></span><span>{sheet.home.name} – {sheet.away.name}</span>
+      <span>{view.started ? 'Ontmoeting bezig' : 'Voor wedstrijd 1'}</span><span class="dot"></span><span>{sheet.home.name} – {sheet.away.name}</span>
     </div>
     <div class="card-h"><h2>Opstelling en scoreborden</h2></div>
     <p class="hint">
@@ -159,7 +190,7 @@
     <section class="card">
       <div class="card-h"><span class="step-n">{doubleSlots.length ? 5 : 4}</span><h2>Officials en gegevens</h2></div>
       <div class="card-b form-grid">
-        <label class="field">Scheidsrechter
+        <label class="field">Hoofdscheidsrechter
           <select value={sheet.chiefReferee.computerNumber} disabled={!editable} onchange={(e) => setPerson('chiefReferee', e.currentTarget.value)}>
             <option value="">Geen</option>
             {#if sheet.chiefReferee.computerNumber && !people.some((p) => String(p.uniqueIndex) === sheet.chiefReferee.computerNumber)}
@@ -168,6 +199,7 @@
             {#each people as p (p.uniqueIndex)}<option value={String(p.uniqueIndex)}>{p.lastName.toUpperCase()} {titleCase(p.firstName)}</option>{/each}
           </select>
         </label>
+        {#if SHOW_EXTRA_FIELDS}
         <label class="field">Zaalcommissaris
           <select value={sheet.roomCommissioner.computerNumber} disabled={!editable} onchange={(e) => setPerson('roomCommissioner', e.currentTarget.value)}>
             <option value="">Geen</option>
@@ -186,8 +218,9 @@
         <label class="field wide">Zaal
           <textarea rows={rowsFor(sheet.address)} value={sheet.address} disabled={!editable} onchange={(e) => setField('address', e.currentTarget.value)}></textarea>
         </label>
+        {/if}
         <label class="field wide">Opmerkingen (komen op het wedstrijdblad)
-          <textarea rows={rowsFor(sheet.comments)} value={sheet.comments} disabled={!editable} onchange={(e) => setField('comments', e.currentTarget.value)}></textarea>
+          <textarea class="comments" rows={rowsFor(sheet.comments)} value={sheet.comments} disabled={!editable} onchange={(e) => setField('comments', e.currentTarget.value)}></textarea>
         </label>
       </div>
     </section>
@@ -198,11 +231,20 @@
           {#if !playersReady}
             <p class="hint">Nog niet alle spelers zijn gekozen. Je kunt toch al starten.</p>
           {/if}
-          <button class="btn big" type="button" onclick={start}>{view.started ? 'Naar de wedstrijd' : 'Start de avond'}</button>
+          <button class="btn big" type="button" onclick={start}>{#if view.started}Terug naar wedstrijd{:else}<Icon name="play" />Start de ontmoeting{/if}</button>
+          {#if canReset && !anyResult}
+            <button class="link-btn reset" type="button" onclick={reset}><Icon name="warn" size={16} />Reset opstelling</button>
+          {/if}
         {:else}
-          <a class="btn big ghost" href={urls.match(matchId)} onclick={link}>Naar de wedstrijd</a>
+          <a class="btn big ghost" href={urls.match(matchId)} onclick={link}>Terug naar wedstrijd</a>
         {/if}
       </div>
     </section>
   </div>
 {/if}
+
+<style>
+  .reset { justify-self: center; display: inline-flex; align-items: center; gap: 6px; color: var(--danger); font-weight: 500; font-size: 0.9rem; }
+  /* `field-sizing: content` ignores `rows`: keep room for 4 lines. */
+  .comments { min-height: calc(4lh + 23px); }
+</style>

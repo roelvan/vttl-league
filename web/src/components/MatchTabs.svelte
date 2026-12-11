@@ -29,8 +29,8 @@
   <a class="match-back" href={back} onclick={link} aria-label="Overzicht"><Icon name="left" size={18} /><span class="hide-mobile">Overzicht</span></a>
   {#if tabs}
     <nav class="match-tabs" aria-label="Wedstrijd">
-      <a href={urls.match(matchId, viaDivision)} onclick={link} aria-current={section === 'match' ? 'page' : undefined}>Wedstrijd</a>
-      <a href={urls.lineup(matchId, viaDivision)} onclick={link} aria-current={section === 'lineup' ? 'page' : undefined}>Opstelling</a>
+      <a href={urls.match(matchId, viaDivision)} onclick={link} aria-current={section === 'match' ? 'page' : undefined}><Icon name="match" size={18} />Wedstrijd</a>
+      <a href={urls.lineup(matchId, viaDivision)} onclick={link} aria-current={section === 'lineup' ? 'page' : undefined}><Icon name="lineup" size={18} />Opstelling</a>
     </nav>
   {/if}
 </div>

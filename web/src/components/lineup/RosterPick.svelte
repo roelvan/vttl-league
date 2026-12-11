@@ -74,6 +74,27 @@
   function setForfeit(on: boolean) {
     change(id, [{ p: [side, 'forfeit'], v: on }]);
   }
+
+  // The players fade out at a side where the list has more players.
+  let roster: HTMLElement | undefined = $state();
+  let more = $state({ top: false, bottom: false });
+  function measure() {
+    if (!roster) return;
+    const top = roster.scrollTop > 1;
+    const bottom = roster.scrollTop + roster.clientHeight < roster.scrollHeight - 1;
+    if (top !== more.top || bottom !== more.bottom) more = { top, bottom };
+  }
+  $effect(() => {
+    if (!roster) return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(roster);
+    return () => ro.disconnect();
+  });
+  // A new list has a new height.
+  $effect(() => {
+    void shown;
+    untrack(measure);
+  });
 </script>
 
 <section class="card">
@@ -89,7 +110,7 @@
     {/if}
     <input type="search" placeholder="Zoek een speler (naam, klassement, lidnummer)" bind:value={query} aria-label="Zoek een speler" />
     {#if error}<p class="error">{error}</p>{/if}
-    <div class="roster">
+    <div class="roster" class:more-top={more.top} class:more-bottom={more.bottom} onscroll={measure} bind:this={roster}>
       {#each shown as m (m.uniqueIndex)}
         {@const slot = slotOf(m)}
         {@const n = String(m.uniqueIndex)}
@@ -129,6 +150,5 @@
       <button class="link-btn" type="button" onclick={() => (showAll = !showAll)}>{showAll ? 'Toon alleen de spelers rond deze ploeg' : 'Toon de hele sterktelijst'}</button>
     {/if}
     <label class="check"><input type="checkbox" checked={team.forfeit} disabled={!editable} onchange={(e) => setForfeit(e.currentTarget.checked)} /> Ploeg forfait (W-O)</label>
-    {#if side === 'away'}<p class="hint">Uit de sterktelijst van VTTL. Spreek de opstelling af met de kapitein van de bezoekers.</p>{/if}
   </div>
 </section>

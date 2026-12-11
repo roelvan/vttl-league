@@ -212,13 +212,6 @@
       <PlayersTally {sheet} {view} {flip} loading={pending} bind:pinned onhover={(r) => (hovered = r?.key ?? null)} oninfo={showInfo} />
       <MatchAwards {sheet} {view} {flip} pinnedId={awardPinned?.id ?? null} onpick={pickAward} onhover={(a) => (awardHovered = a)} oninfo={showInfo} />
       <MatchDetails {sheet} {view} onaction={canPrint ? onaction : undefined} canUpload={editable} division={row?.divisionName ?? ''} />
-      {#if editable}
-        <a class="card prep" href={urls.lineup(matchId)} onclick={link}>
-          <span><span class="t">Opstelling en scoreborden</span><p>{view.started ? 'Wijzigen kan nog, met een waarschuwing.' : 'Vul in voor wedstrijd 1.'}</p></span>
-          <span class="spacer"></span>
-          <Icon name="chevron" />
-        </a>
-      {/if}
     </div>
   </div>
   {/if}

@@ -220,7 +220,7 @@ details.banner > .errors { margin: 8px 0 0; padding-left: 34px; }
 .match-back:hover { background: var(--surface-2); border-color: var(--faint); }
 .match-back:hover svg { color: var(--fg); }
 .match-tabs { display: flex; gap: 4px; padding: 3px; height: 44px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
-.match-tabs a { display: flex; align-items: center; text-decoration: none; color: var(--muted); font-weight: 600; padding: 0 16px; border-radius: 8px; }
+.match-tabs a { display: flex; align-items: center; gap: 6px; text-decoration: none; color: var(--muted); font-weight: 600; padding: 0 16px; border-radius: 8px; }
 .match-tabs a[aria-current='page'] { color: var(--fg); background: var(--surface-2); }
 /* Save state: spinner while changes go to the server, check when all is stored. */
 .sync-state { display: grid; place-items: center; width: 20px; height: 20px; flex: none; color: var(--faint); }
@@ -518,6 +518,10 @@ button.rank:hover { color: var(--fg); border-color: var(--faint); }
 /* Buttons keep their label on one line and wrap to a new row when the column is narrow. */
 .detail-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .detail-actions .btn { flex: 1 1 auto; padding: 8px 12px; font-size: 14px; gap: 6px; white-space: nowrap; }
+/* The print menu: its button fills the place of one button, and the menu opens from the left side. */
+.detail-actions .menu-wrap { flex: 1 1 auto; display: flex; }
+.detail-actions .menu { left: 0; right: auto; }
+.detail-actions .menu.up { top: auto; bottom: calc(100% + 6px); }
 
 .prep { display: flex; gap: 14px; align-items: center; padding: 16px; text-decoration: none; color: inherit; }
 .prep p { margin: 2px 0 0; color: var(--muted); font-size: 15px; }
@@ -728,7 +732,15 @@ button.rank:hover { color: var(--fg); border-color: var(--faint); }
 .tpick .tt { font: 700 17px/1 var(--font); letter-spacing: -0.02em; }
 /* minmax(0, 1fr): the select stays in its card; plain 1fr keeps the width of the longest option. */
 .tpick .row { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 8px; align-items: center; }
-.roster { display: grid; gap: 6px; }
+.roster { display: grid; gap: 6px; max-height: min(60vh, 420px); overflow-y: auto; overscroll-behavior: contain; padding: 2px; margin: -2px; }
+/* More players at a side: the players fade out there. No fade at a side that is at its end. */
+.roster {
+  --fade-top: 0px; --fade-bottom: 0px;
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent);
+}
+.roster.more-top { --fade-top: 40px; }
+.roster.more-bottom { --fade-bottom: 40px; }
 .rpick { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 10px 12px; min-height: 58px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface-2); cursor: pointer; text-align: left; width: 100%; }
 .rpick[aria-pressed='true'] { border-color: var(--home); background: var(--surface); box-shadow: 0 0 0 1px var(--home); }
 .rpick.away[aria-pressed='true'] { border-color: var(--away); box-shadow: 0 0 0 1px var(--away); }
@@ -800,6 +812,7 @@ button.rank:hover { color: var(--fg); border-color: var(--faint); }
   flex: 1 1 auto; min-width: 0; height: 44px; border: 1px solid var(--line); background: transparent; border-radius: 12px; padding: 0 8px;
   font: 600 15px/1 var(--font); color: var(--fg); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+.quick button svg { vertical-align: -3px; margin-right: 6px; }
 .quick button:hover:not(:disabled) { border-color: var(--faint); background: var(--surface-2); }
 .quick button:disabled { opacity: 0.4; cursor: default; }
 @media (max-width: 420px) { .quick button { font-size: 14px; padding: 0 6px; } }

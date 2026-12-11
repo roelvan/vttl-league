@@ -6,12 +6,15 @@
   import Bolt from '@lucide/svelte/icons/bolt';
   import ChartColumn from '@lucide/svelte/icons/chart-column';
   import Check from '@lucide/svelte/icons/check';
+  import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import ChevronLeft from '@lucide/svelte/icons/chevron-left';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import CircleLetterC from '@lucide/svelte/icons/circle-letter-c';
   import Clock from '@lucide/svelte/icons/clock';
   import Crown from '@lucide/svelte/icons/crown';
   import Ellipsis from '@lucide/svelte/icons/ellipsis';
+  import FileText from '@lucide/svelte/icons/file-text';
+  import Files from '@lucide/svelte/icons/files';
   import Flag from '@lucide/svelte/icons/flag';
   import Flame from '@lucide/svelte/icons/flame';
   import HeartCrack from '@lucide/svelte/icons/heart-crack';
@@ -43,6 +46,7 @@
   import Trash from '@lucide/svelte/icons/trash';
   import TrendingUp from '@lucide/svelte/icons/trending-up';
   import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
+  import Play from '@lucide/svelte/icons/play';
   import Trophy from '@lucide/svelte/icons/trophy';
   import Unlink from '@lucide/svelte/icons/unlink';
   import Upload from '@lucide/svelte/icons/upload';
@@ -62,9 +66,12 @@
     plus: Plus,
     close: X,
     chevron: ChevronRight,
+    down: ChevronDown,
     left: ChevronLeft,
     right: ChevronRight,
     print: Printer,
+    sheet: FileText,
+    slips: Files,
     upload: Upload,
     check: Check,
     settings: Settings,
@@ -74,6 +81,7 @@
     board: Radio,
     send: Send,
     warn: TriangleAlert,
+    play: Play,
     share: Link,
     unlink: Unlink,
     refresh: RotateCw,

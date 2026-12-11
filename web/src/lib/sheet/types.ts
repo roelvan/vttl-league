@@ -90,7 +90,7 @@ export interface Sheet {
   awayCaptain: Person;
   roomCommissioner: Person;
 
-  /** Live follow: the line-up is done and the evening has started ("Start de avond"). */
+  /** Live follow: the line-up is done and the evening has started ("Start de ontmoeting"). */
   started?: boolean;
   /** Setup of table 1 and table 2. There are always two tables: odd games on table 1, even games on table 2. */
   tables?: TableSetup[];
