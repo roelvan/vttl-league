@@ -15,6 +15,7 @@
   import PrintDialog from '../dialogs/PrintDialog.svelte';
   import UploadDialog from '../dialogs/UploadDialog.svelte';
   import PrintSheet from '../components/print/PrintSheet.svelte';
+  import VttlSheet from '../components/print/VttlSheet.svelte';
   import RefereeSlips from '../components/print/RefereeSlips.svelte';
   import { route, match, navigate } from '../lib/router.svelte';
   import { matchIdFromSlug, clubPath, urls, VIA_DIVISION, type MenuAction } from '../lib/nav';
@@ -27,7 +28,7 @@
   import { canEdit, isHomeMember } from '../lib/access';
   import { validateSheet } from '../lib/validation';
   import { shortDate, playDayIso } from '../lib/format';
-  import type { PrintJob } from '../lib/sheet/print';
+  import { sheetFileName, type PrintJob } from '../lib/sheet/print';
   import { onDestroy, tick, untrack } from 'svelte';
 
   // Reference data of the own club in the background; the cached copies are used meanwhile.
@@ -181,11 +182,17 @@
     const imgs = document.querySelectorAll<HTMLImageElement>('#print-root img');
     await Promise.all([...imgs].map((img) => img.decode().catch(() => {})));
     const page =document.getElementById('page-size') ?? document.head.appendChild(Object.assign(document.createElement('style'), { id: 'page-size' }));
-    page.textContent = `@page { size: A4 ${job.what === 'sheet' ? 'landscape' : 'portrait'}; margin: 0; }`;
+    const vttl = job.what === 'sheet' && job.sheetLayout === 'vttl';
+    page.textContent = `@page { size: A4 ${job.what === 'sheet' && !vttl ? 'landscape' : 'portrait'}; margin: 0; }`;
+    // "Save as PDF" takes the file name from the title: the same name as the PDF of competitie.vttl.be.
+    const title = document.title;
+    const matchId = ws.entries[job.id]?.view.matchId;
+    if (vttl && matchId) document.title = sheetFileName(matchId);
     addEventListener(
       'afterprint',
       () => {
         printJob = null;
+        document.title = title;
       },
       { once: true },
     );
@@ -235,7 +242,7 @@
 <Toast />
 
 {#if dialog?.kind === 'print' && m.id}
-  <PrintDialog id={m.id} what={dialog.what} onclose={() => (dialog = null)} onprint={doPrint} />
+  <PrintDialog id={m.id} what={dialog.what} divisionName={row?.divisionName} onclose={() => (dialog = null)} onprint={doPrint} />
 {:else if dialog?.kind === 'upload' && m.id}
   <UploadDialog id={m.id} onclose={() => (dialog = null)} />
 {:else if dialog?.kind === 'validate'}
@@ -252,7 +259,8 @@
 
 <div id="print-root">
   {#if printJob && ws.entries[printJob.id]}
-    {#if printJob.what === 'sheet'}<PrintSheet sheet={ws.entries[printJob.id].view} />
+    {#if printJob.what === 'sheet' && printJob.sheetLayout === 'vttl'}<VttlSheet sheet={ws.entries[printJob.id].view} divisionName={row?.divisionName} />
+    {:else if printJob.what === 'sheet'}<PrintSheet sheet={ws.entries[printJob.id].view} />
     {:else}<RefereeSlips sheet={ws.entries[printJob.id].view} layout={printJob.layout} />{/if}
   {/if}
 </div>

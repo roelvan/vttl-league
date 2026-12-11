@@ -87,8 +87,71 @@ export function slipPages(s: Sheet, sys: MatchSystem, layout: SlipLayout): SlipP
   return pages;
 }
 
+/** The match sheet has two layouts: the referee sheet of ScoreSheet and the result sheet of competitie.vttl.be. */
+export type SheetLayout = 'referee' | 'vttl';
+export const SHEET_LAYOUTS: [SheetLayout, string][] = [
+  ['vttl', 'Wedstrijdblad VTTL (staand)'],
+  ['referee', 'Scheidsrechtersblad (liggend)'],
+];
+
 export interface PrintJob {
   id: string;
   what: 'sheet' | 'slips';
   layout: SlipLayout;
+  sheetLayout: SheetLayout;
+}
+
+/** The file name that competitie.vttl.be gives its PDF: "wedstrijdblad-PWVLH09-012". */
+export const sheetFileName = (matchId: string) => `wedstrijdblad-${matchId.trim().replace(/[^\w-]+/g, '-')}`;
+
+/** "ROOM Jan" -> "JAN ROOM": the VTTL sheet prints the first name first, all in capitals. */
+export function vttlName(name: string) {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  let n = 0;
+  while (n < parts.length && parts[n] === parts[n].toUpperCase()) n++;
+  // All capitals (typed by hand): the order is not known, keep it.
+  const ordered = n === parts.length ? parts : [...parts.slice(n), ...parts.slice(0, n)];
+  return ordered.join(' ').toUpperCase();
+}
+
+/** The names of the players of one game, for the VTTL sheet. A double shows both names. */
+export function vttlPlayers(s: Sheet, sys: MatchSystem, gi: number, side: 'home' | 'away') {
+  const team = s[side];
+  const names: string[] = [];
+  for (const i of gameSlots(s, sys, gi, side)) {
+    const slot = sys.slots[i];
+    if (slot.kind === 'single') names.push(vttlName(team.players[slot.player]?.name ?? ''));
+    else if (slot.kind === 'double') {
+      for (const nr of (team.doubles[slot.double] ?? '').split('/')) names.push(vttlName(team.players[Number(nr) - 1]?.name ?? nr));
+    }
+  }
+  return names.filter(Boolean).join(' / ');
+}
+
+/** A set as VTTL prints it: the points of the loser, with a minus sign when the home side lost. */
+export function vttlSet(set: { l: string; r: string } | undefined) {
+  if (!set || (!set.l && !set.r)) return '';
+  const l = Number(set.l);
+  const r = Number(set.r);
+  if (!Number.isFinite(l) || !Number.isFinite(r)) return '';
+  return l > r ? String(r) : `-${l}`;
+}
+
+/** The sum of the points of all sets, per side. */
+export function pointTotals(s: Sheet) {
+  let home = 0;
+  let away = 0;
+  for (const game of s.results) {
+    for (const set of game ?? []) {
+      home += Number(set.l) || 0;
+      away += Number(set.r) || 0;
+    }
+  }
+  return { home, away };
+}
+
+/** "28/11/2026" -> "28-11-26" */
+export function vttlDate(date: string) {
+  const [d, m, y] = date.split('/');
+  return d && m && y ? `${d}-${m}-${y.slice(-2)}` : date;
 }

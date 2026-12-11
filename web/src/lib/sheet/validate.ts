@@ -37,9 +37,20 @@ export function mustBePlayed(s: Sheet) {
   return !(isByeClub(s.home.clubId) || isByeClub(s.away.clubId) || s.home.forfeit || s.away.forfeit);
 }
 
+export interface Issue {
+  text: string;
+  /** The sheet is not complete: a game is not played or the chief referee is not filled in.
+   *  The print dialog asks for a confirmation for these only. */
+  blocking: boolean;
+}
+
 export function validate(s: Sheet, sys: MatchSystem, ctx: ValidationContext, score: Score = computeScore(s, sys)): string[] {
-  const out: string[] = [];
-  const add = (e: string | null) => e && out.push(e);
+  return validateIssues(s, sys, ctx, score).map((i) => i.text);
+}
+
+export function validateIssues(s: Sheet, sys: MatchSystem, ctx: ValidationContext, score: Score = computeScore(s, sys)): Issue[] {
+  const out: Issue[] = [];
+  const add = (e: string | null, blocking = false) => e && out.push({ text: e, blocking });
   const played = mustBePlayed(s);
   const bye = isByeClub(s.home.clubId) || isByeClub(s.away.clubId);
 
@@ -80,8 +91,8 @@ export function validate(s: Sheet, sys: MatchSystem, ctx: ValidationContext, sco
       ['de thuiskapitein', s.homeCaptain],
       ['de uitkapitein', s.awayCaptain],
     ];
-    for (const [t, p] of people) if (!p.name) add(fmt('De naam van {0} is niet ingevuld', t));
-    for (const [t, p] of people) if (!isNumber(p.computerNumber)) add(fmt('Het aansluitingsnummer van {0} is ongeldig', t));
+    for (const [t, p] of people) if (!p.name) add(fmt('De naam van {0} is niet ingevuld', t), p === s.chiefReferee);
+    for (const [t, p] of people) if (!isNumber(p.computerNumber)) add(fmt('Het aansluitingsnummer van {0} is ongeldig', t), p === s.chiefReferee);
   }
   // RoomCommissionerName/NumberValidation (only required for Super men)
   const superMen = s.level === 'super' && s.playerCategory === ctx.defaultCategory;
@@ -95,10 +106,10 @@ export function validate(s: Sheet, sys: MatchSystem, ctx: ValidationContext, sco
     }
   } else if (superMen) add('Het aansluitingsnummer van de zaalcommissaris is niet ingevuld');
   // ScoreValidation
-  if (score.winner === 'error') add('Er zit een fout in de lijst met setstanden');
+  if (score.winner === 'error') add('Er zit een fout in de lijst met setstanden', true);
   else if (score.winner === 'incomplete') {
     const min = Math.floor(sys.games.length / 2) + 1;
-    if (!(s.cup && (score.homeWins === min || score.awayWins === min))) add('De lijst met setstanden is onvolledig');
+    if (!(s.cup && (score.homeWins === min || score.awayWins === min))) add('De lijst met setstanden is onvolledig', true);
   }
   // SeriesValidation
   if (s.official?.series != null) {
