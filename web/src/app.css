@@ -116,7 +116,12 @@ textarea { resize: vertical; field-sizing: content; }
 .form-grid textarea { max-width: 560px; }
 input:focus, select:focus, textarea:focus { outline: none; border-color: var(--fg); }
 input[type='checkbox'], input[type='radio'] { width: 18px; min-height: 0; height: 18px; accent-color: var(--home); }
-label.field { display: grid; gap: 6px; font-size: 14px; font-weight: 600; color: var(--muted); }
+/* iOS Safari gives a time or date field its own width, wider than the column: the field then goes
+   out of its card. Without the native look the field obeys width: 100%. */
+input[type='time'], input[type='date'] { appearance: none; -webkit-appearance: none; display: block; }
+input::-webkit-date-and-time-value { text-align: left; }
+/* minmax(0, 1fr): a control cannot make the column wider than the label has space for. */
+label.field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; font-size: 14px; font-weight: 600; color: var(--muted); }
 label.check { display: flex; align-items: center; gap: 10px; font-weight: 500; cursor: pointer; }
 
 .btn {

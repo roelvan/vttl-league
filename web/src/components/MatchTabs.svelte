@@ -4,8 +4,8 @@
   import { urls } from '../lib/nav';
 
   /**
-   * Above an open match on wide screens: the way back to the overview at the left, and the two
-   * views of the match at the right. On phones the bottom bar has the same links.
+   * Above an open match: the way back to the overview at the left, and the two views of the
+   * match at the right. On phones the back button is the chevron only.
    */
   let {
     section,
@@ -25,8 +25,8 @@
   } = $props();
 </script>
 
-<div class="match-nav hide-mobile">
-  <a class="match-back" href={back} onclick={link}><Icon name="left" size={18} />Overzicht</a>
+<div class="match-nav">
+  <a class="match-back" href={back} onclick={link} aria-label="Overzicht"><Icon name="left" size={18} /><span class="hide-mobile">Overzicht</span></a>
   {#if tabs}
     <nav class="match-tabs" aria-label="Wedstrijd">
       <a href={urls.match(matchId, viaDivision)} onclick={link} aria-current={section === 'match' ? 'page' : undefined}>Wedstrijd</a>

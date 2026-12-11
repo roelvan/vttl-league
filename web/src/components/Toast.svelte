@@ -23,7 +23,7 @@
 <style>
   .toast {
     position: fixed; left: 50%; transform: translateX(-50%); z-index: 45;
-    bottom: calc(84px + env(safe-area-inset-bottom, 0px)); width: min(560px, calc(100vw - 32px));
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px)); width: min(560px, calc(100vw - 32px));
     display: flex; gap: 10px; align-items: center; padding: 10px 10px 10px 14px;
     background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); font-size: 15px;
   }

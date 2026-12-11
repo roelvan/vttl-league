@@ -1,7 +1,6 @@
 <script lang="ts">
   import Loading from '../components/Loading.svelte';
   import TopBar from '../components/TopBar.svelte';
-  import BottomNav from '../components/BottomNav.svelte';
   import MatchTabs from '../components/MatchTabs.svelte';
   import MatchStrips from '../components/MatchStrips.svelte';
   import ClubNight from '../components/ClubNight.svelte';
@@ -233,7 +232,6 @@
   </main>
 </div>
 
-{#if (m.section === 'match' || m.section === 'lineup') && m.id}<BottomNav section={m.section} matchId={m.id} {day} lineup={homeMatch} divisionHref={backDivision ? urls.division(backDivision.id, backDivision.week) : ''} />{/if}
 <Toast />
 
 {#if dialog?.kind === 'print' && m.id}
