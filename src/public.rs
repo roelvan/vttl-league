@@ -270,7 +270,8 @@ pub async fn boards(State(app): State<Arc<App>>, Query(q): Query<ClubQuery>) -> 
     let club = club_id(&q.club)?;
     let devices: Vec<Device> = app.db.devices(club)?;
     let states: Vec<BoardState> = app.db.links_of(club)?.iter().filter_map(|d| app.boards.state(d)).collect();
-    Ok(Json(json!({ "devices": devices, "states": states })))
+    let auto_sends = app.db.auto_sends_of(club)?;
+    Ok(Json(json!({ "devices": devices, "states": states, "autoSends": auto_sends })))
 }
 
 pub async fn ws(State(app): State<Arc<App>>, Query(q): Query<ClubQuery>, upgrade: WebSocketUpgrade) -> Result<Response, ApiError> {

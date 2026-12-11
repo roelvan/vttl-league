@@ -27,6 +27,8 @@ pub struct SetScore {
 #[serde(rename_all = "camelCase")]
 pub struct Player {
     #[serde(default, deserialize_with = "nd")]
+    pub name: String,
+    #[serde(default, deserialize_with = "nd")]
     pub computer_number: String,
 }
 
@@ -96,19 +98,22 @@ pub enum Side {
 }
 
 impl Sheet {
-    fn team(&self, s: Side) -> &Team {
+    pub fn team(&self, s: Side) -> &Team {
         if s == Side::Home { &self.home } else { &self.away }
     }
-    fn sets(&self, gi: usize) -> Vec<SetScore> {
+    pub fn sets(&self, gi: usize) -> Vec<SetScore> {
         self.results.get(gi).cloned().flatten().unwrap_or_default().into_iter().map(Option::unwrap_or_default).collect()
     }
 }
 
 impl Team {
+    pub fn player_name(&self, i: usize) -> &str {
+        self.players.get(i).and_then(|p| p.as_ref()).map(|p| p.name.as_str()).unwrap_or("")
+    }
     fn player_cn(&self, i: usize) -> &str {
         self.players.get(i).and_then(|p| p.as_ref()).map(|p| p.computer_number.as_str()).unwrap_or("")
     }
-    fn double(&self, i: usize) -> Option<&str> {
+    pub fn double(&self, i: usize) -> Option<&str> {
         self.doubles.get(i).and_then(|d| d.as_deref())
     }
     fn substitute(&self, i: usize) -> Option<i64> {

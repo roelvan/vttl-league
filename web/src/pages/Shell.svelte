@@ -40,6 +40,7 @@
   }
   onDestroy(onServerEvent((msg) => {
     if (msg.type === 'board') onBoardMessage(msg as never);
+    else if (msg.type === 'resync') loadDevices().catch(() => {});
   }));
 
   // ---------------------------------------------------------------- route

@@ -42,6 +42,15 @@ export interface BoardState {
   at: number;
 }
 
+/** Pending automatic send of the next game to a board (src/boards.rs `AutoSend`). */
+export interface AutoSend {
+  device: string;
+  sheet: string;
+  game: number;
+  /** Epoch ms (server time) when the server will send this game to the board. */
+  sendAt: number;
+}
+
 /** A game with a point sequence: live from the board, or stored after the game. */
 export interface Play extends BoardPlay {
   live: boolean;
@@ -57,16 +66,22 @@ const ONLINE_MS = 2 * 60 * 1000;
 export const boards = $state({
   devices: [] as Device[],
   live: {} as Record<string, BoardState>,
+  autoSend: {} as Record<string, AutoSend>,
   loaded: false,
 });
 
 export async function loadDevices() {
   const pub = publicClub();
-  const [devices, states] = pub
-    ? await api.publicBoards(pub).then((r) => [r.devices, r.states] as const)
-    : await Promise.all([api.devices(), api.boardStates().catch(() => [] as BoardState[])]);
+  const [devices, states, autoSends] = pub
+    ? await api.publicBoards(pub).then((r) => [r.devices, r.states, r.autoSends ?? []] as const)
+    : await Promise.all([
+        api.devices(),
+        api.boardStates().catch(() => [] as BoardState[]),
+        api.boardAutoSends().catch(() => [] as AutoSend[]),
+      ]);
   boards.devices = devices;
-  for (const s of states) boards.live[s.device] = s;
+  boards.live = Object.fromEntries(states.map((s) => [s.device, s]));
+  boards.autoSend = Object.fromEntries(autoSends.map((a) => [a.device, a]));
   boards.loaded = true;
 }
 
@@ -83,9 +98,11 @@ export async function removeDevice(id: string) {
 export const deviceAlias = (id: string) => boards.devices.find((d) => d.id === id)?.alias || id;
 
 /** Called by the WebSocket for every board message. */
-export function onBoardMessage(msg: { device: string; state?: BoardState | null; lastSeen?: number }) {
+export function onBoardMessage(msg: { device: string; state?: BoardState | null; autoSend?: AutoSend | null; lastSeen?: number }) {
   if (msg.state) boards.live[msg.device] = msg.state;
   else if (msg.state === null) delete boards.live[msg.device];
+  if (msg.autoSend) boards.autoSend[msg.device] = msg.autoSend;
+  else if (msg.autoSend === null) delete boards.autoSend[msg.device];
   const d = boards.devices.find((x) => x.id === msg.device);
   if (d && msg.lastSeen) d.lastSeen = msg.lastSeen;
 }
@@ -97,6 +114,8 @@ export function boardFor(matchId: string, device: string, bestOf: number): Board
   const seen = Math.max(d?.lastSeen ?? 0, s?.at ?? 0);
   const linked = s && s.sheet === matchId ? s.game : null;
   const running = linked !== null && !!s && !s.finished;
+  const pending = boards.autoSend[device];
+  const autoSend = pending && pending.sheet === matchId ? { game: pending.game, sendAt: pending.sendAt } : null;
   return {
     alias: d?.alias || device,
     online: !!seen && Date.now() - seen < ONLINE_MS,
@@ -106,6 +125,7 @@ export function boardFor(matchId: string, device: string, bestOf: number): Board
     server: linked !== null && s ? (s.server === 1 ? 'h' : 'a') : null,
     timeout: running ? (s.timeout ?? null) : null,
     moment: running && s.points !== undefined ? playStats(s.points, s.firstServer, bestOf).moment : null,
+    autoSend,
   };
 }
 
@@ -178,6 +198,7 @@ export async function sendToBoard(matchId: string, _sheet: Sheet, table: TableVi
       player2: side(game.away),
     });
     boards.live[table.device] = st;
+    delete boards.autoSend[table.device];
     ws.message = `Spelers van wedstrijd ${game.pos} naar ${deviceAlias(table.device)} gestuurd`;
   } catch (e) {
     ws.message = e instanceof ApiError ? `Scorebord: ${e.message}` : 'Het scorebord is niet bereikbaar.';
@@ -189,11 +210,13 @@ export async function unlinkBoard(device: string) {
   try {
     await api.unlinkBoard(device);
     delete boards.live[device];
+    delete boards.autoSend[device];
     ws.message = `${deviceAlias(device)} losgekoppeld`;
   } catch (e) {
     if (e instanceof OfflineError) {
       // Offline: unlock manual entry locally; the queued score edit will detach the board on reconnect.
       delete boards.live[device];
+      delete boards.autoSend[device];
       ws.message = `${deviceAlias(device)} lokaal losgekoppeld (offline)`;
     } else {
       ws.message = e instanceof ApiError ? `Scorebord: ${e.message}` : 'Loskoppelen mislukt.';

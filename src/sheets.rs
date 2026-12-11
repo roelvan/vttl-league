@@ -287,6 +287,9 @@ pub async fn ops(State(app): State<Arc<App>>, u: User, Json(b): Json<OpsBody>) -
             if let Err(e) = crate::boards::detach_for_ops(&app, club, &b.id, &b.ops) {
                 tracing::warn!(club = %club, sheet = %b.id, "board detach: {e:#}");
             }
+            if let Err(e) = crate::boards::recheck_auto_sends(&app, club, &b.id) {
+                tracing::warn!(club = %club, sheet = %b.id, "board auto-send recheck: {e:#}");
+            }
             crate::uploader::schedule(&app, club, &b.id);
             rev
         }

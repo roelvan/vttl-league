@@ -8,6 +8,7 @@
   import type { MatchSystem } from '../../lib/sheet/systems';
   import { setWinner, isEmptySet } from '../../lib/sheet/score';
   import { tone } from '../../lib/viewer.svelte';
+  import { now } from '../../lib/clock.svelte';
 
   let {
     table,
@@ -28,7 +29,7 @@
     editable: boolean;
     board?: BoardLive | null;
     onenter: (g: GameView) => void;
-    onsend?: (g: GameView) => void;
+    onsend?: (g: GameView) => void | Promise<void>;
     /** Detaches the scoreboard linked to this table. */
     onunlink?: () => void;
     /** Opens the statistics of the game on the board. */
@@ -53,6 +54,12 @@
   );
   const curBox = $derived(bsets ? bsets.length : (g?.currentBox ?? null));
   const tmo = $derived(linked ? board!.timeout : null);
+  const autoSendAt = $derived(
+    !linked && g && board?.autoSend && board.autoSend.game === g.index ? board.autoSend.sendAt : null,
+  );
+  const autoSendLeft = $derived(
+    autoSendAt !== null ? Math.max(0, Math.ceil((autoSendAt - now()) / 1000)) : null,
+  );
 
   // ---- quick entry in the set boxes
   // A click on a box changes the row of boxes into fields. A box is saved when the focus leaves
@@ -140,11 +147,17 @@
     if (!(e.currentTarget as HTMLElement).contains(to)) commit();
     if (!row?.contains(to)) editing = null;
   }
+  let sending = $state(false);
   /** A second send starts the game on the board again, so it asks first. */
-  function send() {
-    if (!g || !onsend) return;
+  async function send() {
+    if (!g || !onsend || sending) return;
     if (linked && !confirm('⚠️ Ben je zeker dat je de match opnieuw wil starten?')) return;
-    onsend(g);
+    sending = true;
+    try {
+      await onsend(g);
+    } finally {
+      sending = false;
+    }
   }
   function unlink() {
     if (!linked || !onunlink) return;
@@ -279,8 +292,8 @@
       {#if editable}
         {#if table.device && onsend}
           <div class="btns">
-            <button class="btn" class:ghost={linked} type="button" onclick={send}>
-              <Icon name="send" />{linked ? 'Opnieuw sturen' : 'Naar scorebord'}
+            <button class="btn" class:ghost={linked} type="button" disabled={sending} onclick={send}>
+              <Icon name="send" />{#if linked}Opnieuw sturen{:else if autoSendLeft !== null}Naar scorebord <span class="countdown">({autoSendLeft}s)</span>{:else}Naar scorebord{/if}
             </button>
             {#if linked && pts && onstats}
               <button class="btn ghost" type="button" onclick={() => onstats(g)}><Icon name="stats" />Statistieken</button>

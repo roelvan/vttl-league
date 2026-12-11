@@ -17,6 +17,7 @@ use crate::api::ApiError;
 use crate::app::App;
 use crate::auth::User;
 use crate::db::{self, Db};
+use crate::rules::{self, Slot, Won};
 use crate::scoreboard::{self, MatchState, Timeout};
 use crate::sheets::{Applied, Op};
 use axum::Json;
@@ -29,6 +30,7 @@ use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -61,9 +63,51 @@ pub const MIGRATION_OLD_MATCH: &str = "ALTER TABLE board_link ADD COLUMN old_mat
 /// board match are still ignored after the next "Naar scorebord".
 pub const MIGRATION_ACTIVE: &str = "ALTER TABLE board_link ADD COLUMN active INTEGER NOT NULL DEFAULT 1;";
 
+/// Pending automatic sends of the next game on a table after a board finishes a game.
+pub const MIGRATION_AUTO_SEND: &str = "
+    CREATE TABLE board_auto_send(
+        device  TEXT PRIMARY KEY,
+        club    TEXT NOT NULL,
+        sheet   TEXT NOT NULL,
+        game    INTEGER NOT NULL,
+        account TEXT NOT NULL,
+        send_at INTEGER NOT NULL
+    );";
+
 /// How long after a board finishes a game an undo on the board may still reopen or change it.
 /// After this window the server stops listening to the board for that game.
 pub const UNDO_WINDOW_MS: i64 = 30_000;
+
+/// How long after a board finishes a game the server waits before automatically sending the next
+/// game on that table to the board (3 minutes).
+pub const AUTO_SEND_DELAY_MS: i64 = 180_000;
+
+/// On server restart, a pending auto-send overdue by more than this is dropped as stale.
+const AUTO_SEND_STALE_MS: i64 = 60_000;
+
+/// Pending automatic send of the next game to a board (web/src/lib/boards.svelte.ts `AutoSend`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoSend {
+    pub device: String,
+    pub sheet: String,
+    pub game: i64,
+    /// Epoch ms (server time) when the server will send this game to the board.
+    pub send_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AutoSendRow {
+    pub club: String,
+    pub account: String,
+    pub info: AutoSend,
+}
+
+struct ScheduledAutoSend {
+    token: u64,
+    row: AutoSendRow,
+    abort: Option<tokio::task::AbortHandle>,
+}
 
 /// What the browsers get for a board (web/src/lib/boards.svelte.ts `BoardState`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -116,6 +160,8 @@ pub struct Link {
 pub struct Boards {
     client: Option<AsyncClient>,
     live: Mutex<HashMap<String, BoardState>>,
+    auto_send: Mutex<HashMap<String, ScheduledAutoSend>>,
+    auto_send_seq: AtomicU64,
 }
 
 fn now_ms() -> i64 {
@@ -144,6 +190,7 @@ impl Db {
         let c = self.conn();
         c.execute("DELETE FROM device WHERE club = ?1 AND id = ?2", params![club, id])?;
         c.execute("DELETE FROM board_link WHERE club = ?1 AND device = ?2", params![club, id])?;
+        c.execute("DELETE FROM board_auto_send WHERE club = ?1 AND device = ?2", params![club, id])?;
         Ok(())
     }
 
@@ -233,6 +280,43 @@ impl Db {
     pub fn mark_can_upload(&self, account: &str) -> anyhow::Result<()> {
         self.conn().execute("UPDATE account SET can_upload = 1 WHERE account = ?1", params![account])?;
         Ok(())
+    }
+
+    pub fn save_auto_send(&self, row: &AutoSendRow) -> anyhow::Result<()> {
+        self.conn().execute(
+            "INSERT INTO board_auto_send(device, club, sheet, game, account, send_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(device) DO UPDATE SET club = excluded.club, sheet = excluded.sheet, game = excluded.game,
+               account = excluded.account, send_at = excluded.send_at",
+            params![row.info.device, row.club, row.info.sheet, row.info.game, row.account, row.info.send_at],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_auto_send(&self, device: &str) -> anyhow::Result<bool> {
+        let n = self.conn().execute("DELETE FROM board_auto_send WHERE device = ?1", params![device])?;
+        Ok(n > 0)
+    }
+
+    pub fn auto_sends(&self) -> anyhow::Result<Vec<AutoSendRow>> {
+        let c = self.conn();
+        let mut st = c.prepare("SELECT device, club, sheet, game, account, send_at FROM board_auto_send")?;
+        let rows = st.query_map([], |r| {
+            Ok(AutoSendRow {
+                club: r.get(1)?,
+                account: r.get(4)?,
+                info: AutoSend { device: r.get(0)?, sheet: r.get(2)?, game: r.get(3)?, send_at: r.get(5)? },
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn auto_sends_of(&self, club: &str) -> anyhow::Result<Vec<AutoSend>> {
+        let c = self.conn();
+        let mut st = c.prepare("SELECT device, sheet, game, send_at FROM board_auto_send WHERE club = ?1")?;
+        let rows = st.query_map(params![club], |r| {
+            Ok(AutoSend { device: r.get(0)?, sheet: r.get(1)?, game: r.get(2)?, send_at: r.get(3)? })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 }
 
@@ -383,7 +467,15 @@ impl Boards {
         let env = |k: &str| std::env::var(k).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
         let Some(host) = env("MQTT_HOST") else {
             tracing::warn!("MQTT_HOST not set: scoreboards are off");
-            return (Self { client: None, live: Mutex::new(HashMap::new()) }, None);
+            return (
+                Self {
+                    client: None,
+                    live: Mutex::new(HashMap::new()),
+                    auto_send: Mutex::new(HashMap::new()),
+                    auto_send_seq: AtomicU64::new(1),
+                },
+                None,
+            );
         };
         let tls = env("MQTT_TLS").is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"));
         let port = env("MQTT_PORT").and_then(|p| p.parse().ok()).unwrap_or(if tls { 8883 } else { 1883 });
@@ -397,7 +489,15 @@ impl Boards {
             opts.set_credentials(u, p);
         }
         let (client, eventloop) = AsyncClient::new(opts, 64);
-        (Self { client: Some(client), live: Mutex::new(HashMap::new()) }, Some(eventloop))
+        (
+            Self {
+                client: Some(client),
+                live: Mutex::new(HashMap::new()),
+                auto_send: Mutex::new(HashMap::new()),
+                auto_send_seq: AtomicU64::new(1),
+            },
+            Some(eventloop),
+        )
     }
 
     pub fn enabled(&self) -> bool {
@@ -414,6 +514,50 @@ impl Boards {
 
     pub fn clear_state(&self, device: &str) {
         self.live.lock().unwrap().remove(device);
+    }
+
+    fn next_auto_send_token(&self) -> u64 {
+        self.auto_send_seq.fetch_add(1, Ordering::Relaxed)
+    }
+
+    fn set_auto_send(&self, row: AutoSendRow, token: u64, abort: Option<tokio::task::AbortHandle>) {
+        let mut map = self.auto_send.lock().unwrap();
+        if let Some(old) = map.insert(row.info.device.clone(), ScheduledAutoSend { token, row, abort })
+            && let Some(h) = old.abort
+        {
+            h.abort();
+        }
+    }
+
+    fn clear_auto_send(&self, device: &str) -> bool {
+        let mut map = self.auto_send.lock().unwrap();
+        if let Some(old) = map.remove(device) {
+            if let Some(h) = old.abort {
+                h.abort();
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    fn take_auto_send_if(&self, device: &str, token: u64) -> Option<AutoSendRow> {
+        let mut map = self.auto_send.lock().unwrap();
+        if map.get(device).is_some_and(|e| e.token == token) {
+            map.remove(device).map(|e| e.row)
+        } else {
+            None
+        }
+    }
+
+    fn auto_sends_for_sheet(&self, club: &str, sheet: &str) -> Vec<(String, i64)> {
+        self.auto_send
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|e| e.row.club == club && e.row.info.sheet == sheet)
+            .map(|e| (e.row.info.device.clone(), e.row.info.game))
+            .collect()
     }
 
     /// Sends the names to the board (retained, like vttl-api `publishDeviceConfig`).
@@ -545,9 +689,13 @@ fn on_publish(app: &Arc<App>, topic: &str, payload: &[u8]) -> anyhow::Result<()>
             write_result(app, &link, &s)?;
             if let Some(fin) = finished_at {
                 schedule_expire(app, link.club.clone(), device.to_string(), link.sheet.clone(), link.game, fin, UNDO_WINDOW_MS as u64);
+                plan_auto_send(app, &link, fin)?;
             }
         }
-        Effect::Reopen => reopen(app, &link, &s, &stored)?,
+        Effect::Reopen => {
+            reopen(app, &link, &s, &stored)?;
+            cancel_auto_send(app, &link.club, device)?;
+        }
         Effect::Show | Effect::Detach => {}
     }
     Ok(())
@@ -585,8 +733,9 @@ pub fn detach_for_ops(app: &Arc<App>, club: &str, sheet: &str, ops: &[Op]) -> an
     Ok(())
 }
 
-/// Puts back the active board states kept in SQLite after a server restart. Finished links whose
-/// undo window already expired are detached right away; ones still in the window get a timer.
+/// Puts back the active board states and pending auto-sends kept in SQLite after a server restart.
+/// Finished links whose undo window already expired are detached right away; ones still in the
+/// window get a timer.
 pub fn restore(app: &Arc<App>) -> anyhow::Result<()> {
     let now = now_ms();
     for (club, s) in app.db.board_states()? {
@@ -604,7 +753,318 @@ pub fn restore(app: &Arc<App>) -> anyhow::Result<()> {
         }
         app.boards.set_state(s);
     }
+    for row in app.db.auto_sends()? {
+        let remaining = row.info.send_at - now;
+        if remaining < -AUTO_SEND_STALE_MS {
+            app.db.delete_auto_send(&row.info.device)?;
+            continue;
+        }
+        // Give MQTT a moment to connect when an auto-send fell during the restart itself.
+        let delay = if remaining <= 0 { 2_000 } else { remaining as u64 };
+        schedule_auto_send(app, row, delay);
+    }
     Ok(())
+}
+
+// ---------------------------------------------------------------- auto-send next game
+
+/// The scoreboard device assigned to `table` (0 = table 1, 1 = table 2) in a match sheet.
+pub fn table_device(doc: &Value, table: usize) -> Option<&str> {
+    doc.get("tables")?.get(table)?.get("device")?.as_str().filter(|s| !s.is_empty())
+}
+
+/// The next game to send on `table` (0 = odd games, 1 = even games): the first undecided game
+/// on that table, only when its set boxes are still empty. Returns None when the match is locked,
+/// a team forfeited, sets are not to 11, all games on the table are finished, or the next game
+/// already has manual set scores.
+pub fn next_game_on_table(doc: &Value, table: usize) -> Option<i64> {
+    let sheet: rules::Sheet = serde_json::from_value(doc.clone()).ok()?;
+    if sheet.vttl_locked || sheet.home.forfeit || sheet.away.forfeit {
+        return None;
+    }
+    if rules::is_bye_club(&sheet.home.club_id) || rules::is_bye_club(&sheet.away.club_id) {
+        return None;
+    }
+    if board_can_count(doc).is_err() {
+        return None;
+    }
+    let sys = rules::system(sheet.match_system_id)?;
+    for gi in (table..sys.games.len()).step_by(2) {
+        let (won, _, _) = rules::game_result(&sheet.sets(gi), sys, false, false);
+        match won {
+            Won::Empty => return Some(gi as i64),
+            Won::Partial | Won::Error => return None,
+            Won::Home | Won::HomeFF | Won::HomeWO | Won::Away | Won::AwayFF | Won::AwayWO | Won::Neither => {}
+        }
+    }
+    None
+}
+
+/// Splits a VTTL-style name ("VAN DEN BROECK Anne-Sophie" or "Jonas Debruyne") into (first, last),
+/// matching `named` in web/src/lib/live.ts.
+pub fn split_name(name: &str) -> (String, String) {
+    let t: Vec<&str> = name.split_whitespace().collect();
+    if t.is_empty() {
+        return (String::new(), String::new());
+    }
+    let mut i = 0;
+    while i + 1 < t.len() && t[i].chars().any(char::is_alphabetic) && t[i] == t[i].to_uppercase() {
+        i += 1;
+    }
+    if i > 0 {
+        (t[i..].join(" "), t[..i].join(" "))
+    } else {
+        (t[..t.len() - 1].join(" "), t[t.len() - 1].to_string())
+    }
+}
+
+fn slot_letter(sys: &rules::MatchSystem, slot: usize, side: rules::Side) -> &'static str {
+    const HOME: [&str; 4] = ["A", "B", "C", "D"];
+    const AWAY4: [&str; 4] = ["W", "X", "Y", "Z"];
+    const AWAY3: [&str; 3] = ["X", "Y", "Z"];
+    match sys.slots.get(slot) {
+        Some(Slot::Double { .. }) => "D",
+        Some(Slot::Single { player, .. }) => {
+            if side == rules::Side::Home {
+                HOME.get(*player).copied().unwrap_or("?")
+            } else {
+                let singles = sys.slots.iter().filter(|s| matches!(s, Slot::Single { .. })).count();
+                if singles <= 3 {
+                    AWAY3.get(*player).copied().unwrap_or("?")
+                } else {
+                    AWAY4.get(*player).copied().unwrap_or("?")
+                }
+            }
+        }
+        _ => "",
+    }
+}
+
+fn side_names(sheet: &rules::Sheet, sys: &rules::MatchSystem, gi: usize, side: rules::Side) -> Names {
+    let slots = rules::game_slots(sheet, sys, gi, side);
+    let team = sheet.team(side);
+    let mut people: Vec<(String, String)> = Vec::new();
+    for &si in &slots {
+        match sys.slots.get(si) {
+            Some(Slot::Single { player, .. }) => people.push(split_name(team.player_name(*player))),
+            Some(Slot::Double { double, .. }) => {
+                for part in team.double(*double).unwrap_or("").split('/') {
+                    if let Ok(idx) = part.trim().parse::<usize>()
+                        && idx >= 1
+                    {
+                        people.push(split_name(team.player_name(idx - 1)));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    match people.len() {
+        2 => Names { last: people[0].1.clone(), first: people[1].1.clone() },
+        1 => Names { first: people[0].0.clone(), last: people[0].1.clone() },
+        _ => {
+            let last = if people.is_empty() {
+                if slots.len() == 1
+                    && let Some(Slot::Double { double, .. }) = sys.slots.get(slots[0])
+                {
+                    team.double(*double).filter(|s| !s.is_empty()).unwrap_or("Dubbel").to_string()
+                } else {
+                    slots.iter().map(|&s| slot_letter(sys, s, side)).collect::<Vec<_>>().join("+")
+                }
+            } else {
+                people.iter().map(|p| p.1.as_str()).collect::<Vec<_>>().join("/")
+            };
+            Names { first: String::new(), last }
+        }
+    }
+}
+
+/// The (home, away) player names for `game` in the same format as `sendToBoard` on the web client.
+pub fn game_names(doc: &Value, game: i64) -> Option<(Names, Names)> {
+    let sheet: rules::Sheet = serde_json::from_value(doc.clone()).ok()?;
+    let sys = rules::system(sheet.match_system_id)?;
+    let gi = usize::try_from(game).ok()?;
+    if gi >= sys.games.len() {
+        return None;
+    }
+    Some((side_names(&sheet, sys, gi, rules::Side::Home), side_names(&sheet, sys, gi, rules::Side::Away)))
+}
+
+/// Plans an automatic send of the next game on the same table after `link.game` finished.
+fn plan_auto_send(app: &Arc<App>, link: &Link, finished_at: i64) -> anyhow::Result<()> {
+    let Some(sheet) = app.db.sheet(&link.club, &link.sheet)? else {
+        cancel_auto_send(app, &link.club, &link.device)?;
+        return Ok(());
+    };
+    let table = (link.game as usize) % 2;
+    if table_device(&sheet.doc, table) != Some(link.device.as_str()) {
+        cancel_auto_send(app, &link.club, &link.device)?;
+        return Ok(());
+    }
+    let Some(next_game) = next_game_on_table(&sheet.doc, table) else {
+        cancel_auto_send(app, &link.club, &link.device)?;
+        return Ok(());
+    };
+    let row = AutoSendRow {
+        club: link.club.clone(),
+        account: link.account.clone(),
+        info: AutoSend {
+            device: link.device.clone(),
+            sheet: link.sheet.clone(),
+            game: next_game,
+            send_at: finished_at + AUTO_SEND_DELAY_MS,
+        },
+    };
+    app.db.save_auto_send(&row)?;
+    schedule_auto_send(app, row.clone(), AUTO_SEND_DELAY_MS as u64);
+    app.push(&link.club, json!({ "type": "board", "device": link.device, "autoSend": row.info }));
+    tracing::info!(club = %link.club, sheet = %link.sheet, game = next_game, device = %link.device, "board auto-send scheduled");
+    Ok(())
+}
+
+fn schedule_auto_send(app: &Arc<App>, row: AutoSendRow, delay_ms: u64) {
+    let token = app.boards.next_auto_send_token();
+    let device = row.info.device.clone();
+    let abort = tokio::runtime::Handle::try_current().ok().map(|handle| {
+        let app = app.clone();
+        let device = device.clone();
+        handle
+            .spawn(async move {
+                tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                execute_auto_send(&app, &device, token).await;
+            })
+            .abort_handle()
+    });
+    app.boards.set_auto_send(row, token, abort);
+}
+
+async fn execute_auto_send(app: &Arc<App>, device: &str, token: u64) {
+    let Some(row) = app.boards.take_auto_send_if(device, token) else { return };
+    if let Err(e) = app.db.delete_auto_send(device) {
+        tracing::warn!(club = %row.club, device = %device, "board auto-send delete: {e:#}");
+    }
+    let clear = || {
+        app.push(&row.club, json!({ "type": "board", "device": device, "autoSend": null }));
+    };
+    if !app.boards.enabled() || !app.db.has_device(&row.club, device).unwrap_or(false) {
+        clear();
+        return;
+    }
+    if app.db.board_link(device).ok().flatten().is_some() {
+        clear();
+        return;
+    }
+    let Ok(Some(sheet)) = app.db.sheet(&row.club, &row.info.sheet) else {
+        clear();
+        return;
+    };
+    let table = (row.info.game as usize) % 2;
+    if table_device(&sheet.doc, table) != Some(device) || next_game_on_table(&sheet.doc, table) != Some(row.info.game) {
+        clear();
+        return;
+    }
+    let Some((p1, p2)) = game_names(&sheet.doc, row.info.game) else {
+        clear();
+        return;
+    };
+    let bo = best_of(&sheet.doc, row.info.game);
+    match start_and_link(app, &row.club, device, &row.info.sheet, row.info.game, &row.account, &p1, &p2, bo).await {
+        Ok(_) => tracing::info!(club = %row.club, sheet = %row.info.sheet, game = row.info.game, device = %device, "board auto-sent next game"),
+        Err(e) => {
+            tracing::warn!(club = %row.club, sheet = %row.info.sheet, game = row.info.game, device = %device, "board auto-send failed: {e:#}");
+            clear();
+        }
+    }
+}
+
+/// Cancels any pending auto-send for `device` in memory and SQLite, and notifies browsers if one existed.
+pub fn cancel_auto_send(app: &Arc<App>, club: &str, device: &str) -> anyhow::Result<bool> {
+    let in_mem = app.boards.clear_auto_send(device);
+    let in_db = app.db.delete_auto_send(device)?;
+    let had = in_mem || in_db;
+    if had {
+        app.push(club, json!({ "type": "board", "device": device, "autoSend": null }));
+    }
+    Ok(had)
+}
+
+/// Cancels any pending auto-send for `(club, sheet)` that a manual sheet edit invalidated
+/// (board unassigned from table, next game edited/decided, earlier game reopened, forfeit, locked).
+pub fn recheck_auto_sends(app: &Arc<App>, club: &str, sheet_id: &str) -> anyhow::Result<()> {
+    let pending = app.boards.auto_sends_for_sheet(club, sheet_id);
+    if pending.is_empty() {
+        return Ok(());
+    }
+    let sheet = app.db.sheet(club, sheet_id)?;
+    for (device, game) in pending {
+        let valid = sheet.as_ref().is_some_and(|s| {
+            let table = (game as usize) % 2;
+            table_device(&s.doc, table) == Some(device.as_str()) && next_game_on_table(&s.doc, table) == Some(game)
+        });
+        if !valid {
+            cancel_auto_send(app, club, &device)?;
+            tracing::info!(club = %club, sheet = %sheet_id, game, device = %device, "board auto-send cancelled after sheet edit");
+        }
+    }
+    Ok(())
+}
+
+/// Sends player names + `new` command to `device`, stores the active link & initial state,
+/// clears any pending auto-send, and broadcasts the new board state to the club.
+#[allow(clippy::too_many_arguments)]
+async fn start_and_link(
+    app: &Arc<App>,
+    club: &str,
+    device: &str,
+    sheet: &str,
+    game: i64,
+    account: &str,
+    p1: &Names,
+    p2: &Names,
+    bo: u8,
+) -> anyhow::Result<BoardState> {
+    let had_auto = app.boards.clear_auto_send(device) | app.db.delete_auto_send(device).unwrap_or(false);
+    if let Err(e) = app.boards.send_names(device, p1, p2).await {
+        if had_auto {
+            app.push(club, json!({ "type": "board", "device": device, "autoSend": null }));
+        }
+        return Err(e);
+    }
+    // The away player (player 2) always serves first.
+    if let Err(e) = app.boards.start_match(device, AWAY_SERVES, bo).await {
+        if had_auto {
+            app.push(club, json!({ "type": "board", "device": device, "autoSend": null }));
+        }
+        return Err(e);
+    }
+    app.db.link_board(&Link {
+        device: device.to_string(),
+        club: club.to_string(),
+        sheet: sheet.to_string(),
+        game,
+        account: account.to_string(),
+        board_match: None,
+        old_match: None,
+    })?;
+    let state = BoardState {
+        device: device.to_string(),
+        sheet: Some(sheet.to_string()),
+        game: Some(game),
+        current: (0, 0),
+        games: vec![],
+        server: AWAY_SERVES,
+        first_server: AWAY_SERVES,
+        points: String::new(),
+        duration_ms: 0,
+        timeout: None,
+        finished: false,
+        at: now_ms(),
+        finished_at: None,
+    };
+    app.boards.set_state(state.clone());
+    app.db.save_board_state(&state)?;
+    app.push(club, json!({ "type": "board", "device": device, "state": state, "autoSend": null }));
+    Ok(state)
 }
 
 /// Detaches a finished board once its undo window passes, unless it was reopened or relinked.
@@ -709,7 +1169,8 @@ pub async fn delete_device(State(app): State<Arc<App>>, u: User, Query(q): Query
     let club = u.club()?;
     app.db.delete_device(club, &q.id)?;
     app.boards.clear_state(&q.id);
-    app.push(club, json!({ "type": "board", "device": q.id, "state": null }));
+    app.boards.clear_auto_send(&q.id);
+    app.push(club, json!({ "type": "board", "device": q.id, "state": null, "autoSend": null }));
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -719,7 +1180,12 @@ pub async fn states(State(app): State<Arc<App>>, u: User) -> Result<Json<Vec<Boa
     Ok(Json(links.iter().filter_map(|d| app.boards.state(d)).collect()))
 }
 
-#[derive(Deserialize)]
+/// Pending automatic sends for boards of the club (countdowns after a finished game).
+pub async fn auto_sends(State(app): State<Arc<App>>, u: User) -> Result<Json<Vec<AutoSend>>, ApiError> {
+    Ok(Json(app.db.auto_sends_of(u.club()?)?))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Names {
     first: String,
     last: String,
@@ -750,36 +1216,19 @@ pub async fn link(State(app): State<Arc<App>>, u: User, Json(b): Json<LinkBody>)
     // Before anything goes to the board: names on a board that cannot count the match
     // would only mislead the players.
     board_can_count(&sheet.doc).map_err(ApiError::BadRequest)?;
-    app.boards.send_names(&b.device, &b.player1, &b.player2).await.map_err(|e| ApiError::BadRequest(format!("Scorebord: {e}")))?;
-    // The away player (player 2) always serves first.
-    app.boards.start_match(&b.device, AWAY_SERVES, best_of(&sheet.doc, b.game)).await.map_err(|e| ApiError::BadRequest(format!("Scorebord: {e}")))?;
-    app.db.link_board(&Link {
-        device: b.device.clone(),
-        club: club.to_string(),
-        sheet: b.sheet.clone(),
-        game: b.game,
-        account: u.account.account.clone(),
-        board_match: None,
-        old_match: None,
-    })?;
-    let state = BoardState {
-        device: b.device.clone(),
-        sheet: Some(b.sheet),
-        game: Some(b.game),
-        current: (0, 0),
-        games: vec![],
-        server: AWAY_SERVES,
-        first_server: AWAY_SERVES,
-        points: String::new(),
-        duration_ms: 0,
-        timeout: None,
-        finished: false,
-        at: now_ms(),
-        finished_at: None,
-    };
-    app.boards.set_state(state.clone());
-    app.db.save_board_state(&state)?;
-    app.push(club, json!({ "type": "board", "device": b.device, "state": state }));
+    let state = start_and_link(
+        &app,
+        club,
+        &b.device,
+        &b.sheet,
+        b.game,
+        &u.account.account,
+        &b.player1,
+        &b.player2,
+        best_of(&sheet.doc, b.game),
+    )
+    .await
+    .map_err(|e| ApiError::BadRequest(format!("Scorebord: {e}")))?;
     Ok(Json(state))
 }
 
@@ -793,6 +1242,7 @@ pub async fn unlink(State(app): State<Arc<App>>, u: User, Json(b): Json<UnlinkBo
     if !app.db.has_device(club, &b.device)? {
         return Err(ApiError::NotFound(format!("Scorebord {} hoort niet bij deze club", b.device)));
     }
+    cancel_auto_send(&app, club, &b.device)?;
     detach(&app, club, &b.device, None)?;
     tracing::info!(club = %club, device = %b.device, account = %u.account.account, "board unlinked by user");
     Ok(StatusCode::NO_CONTENT)
@@ -1056,5 +1506,222 @@ mod tests {
         assert_eq!((l.board_match.as_deref(), l.old_match.as_deref()), (None, Some("m1")));
         assert_eq!(decide(Some(&l), "m1"), Decision::Ignore);
         assert_eq!(decide(Some(&l), "m2"), Decision::Show { fix_match: true });
+    }
+
+    fn men_sheet() -> Value {
+        json!({
+            "matchSystemId": 2,
+            "tables": [{ "device": "b1" }, { "device": "b2" }],
+            "home": {
+                "clubId": "WVL154",
+                "forfeit": false,
+                "players": [
+                    { "name": "VANDENBUSSCHE Pieter" },
+                    { "name": "DEBRUYNE Jonas" },
+                    { "name": "VAN DEN BROECK Anne-Sophie" },
+                    { "name": "VERHAEGHE Bram" }
+                ],
+                "doubles": [],
+                "substitutes": []
+            },
+            "away": {
+                "clubId": "WVL094",
+                "forfeit": false,
+                "players": [
+                    { "name": "OSTYN Kevin" },
+                    { "name": "CLAEYS Lander" },
+                    { "name": "VANNESTE Thomas" },
+                    { "name": "DEPREZ Sander" }
+                ],
+                "doubles": [],
+                "substitutes": []
+            },
+            "results": vec![json!([]); 16],
+        })
+    }
+
+    #[test]
+    fn next_game_picks_first_empty_game_on_table() {
+        let win = json!([{ "l": "11", "r": "5" }, { "l": "11", "r": "5" }, { "l": "11", "r": "5" }]);
+        let wo = json!([{ "l": "", "r": "WO" }]);
+        let mut doc = men_sheet();
+        // Start of evening: table 0 -> game 0, table 1 -> game 1
+        assert_eq!(next_game_on_table(&doc, 0), Some(0));
+        assert_eq!(next_game_on_table(&doc, 1), Some(1));
+        assert_eq!(table_device(&doc, 0), Some("b1"));
+        assert_eq!(table_device(&doc, 1), Some("b2"));
+        // Game 0 finished -> table 0 moves to game 2; table 1 still on game 1
+        doc["results"][0] = win.clone();
+        assert_eq!(next_game_on_table(&doc, 0), Some(2));
+        assert_eq!(next_game_on_table(&doc, 1), Some(1));
+        // Game 2 already marked WO -> skips to game 4
+        doc["results"][2] = wo;
+        assert_eq!(next_game_on_table(&doc, 0), Some(4));
+        // Partial manual score on game 4 -> do not auto-send over manual entry
+        doc["results"][4] = json!([{ "l": "11", "r": "8" }]);
+        assert_eq!(next_game_on_table(&doc, 0), None);
+        // Locked, forfeit, or 21-point system -> never auto-send
+        let mut locked = men_sheet();
+        locked["vttlLocked"] = json!(true);
+        assert_eq!(next_game_on_table(&locked, 0), None);
+        let mut ff = men_sheet();
+        ff["away"]["forfeit"] = json!(true);
+        assert_eq!(next_game_on_table(&ff, 0), None);
+        let mut old21 = men_sheet();
+        old21["matchSystemId"] = json!(1);
+        assert_eq!(next_game_on_table(&old21, 0), None);
+        // All games on table 0 finished -> None
+        let mut done = men_sheet();
+        for gi in (0..16).step_by(2) {
+            done["results"][gi] = win.clone();
+        }
+        assert_eq!(next_game_on_table(&done, 0), None);
+        assert_eq!(next_game_on_table(&done, 1), Some(1));
+    }
+
+    #[test]
+    fn player_names_match_web_client() {
+        assert_eq!(split_name("DEBRUYNE Jonas"), ("Jonas".into(), "DEBRUYNE".into()));
+        assert_eq!(split_name("VAN DEN BROECK Anne-Sophie"), ("Anne-Sophie".into(), "VAN DEN BROECK".into()));
+        assert_eq!(split_name("Jonas Debruyne"), ("Jonas".into(), "Debruyne".into()));
+        assert_eq!(split_name("Jan"), ("".into(), "Jan".into()));
+        assert_eq!(split_name(""), ("".into(), "".into()));
+
+        // Men game 0 is D (idx 3: VERHAEGHE Bram) vs X (idx 1: CLAEYS Lander)
+        let doc = men_sheet();
+        let (p1, p2) = game_names(&doc, 0).unwrap();
+        assert_eq!(p1, Names { first: "Bram".into(), last: "VERHAEGHE".into() });
+        assert_eq!(p2, Names { first: "Lander".into(), last: "CLAEYS".into() });
+        // Men game 1 is C (idx 2: VAN DEN BROECK Anne-Sophie) vs W (idx 0: OSTYN Kevin)
+        let (p1, p2) = game_names(&doc, 1).unwrap();
+        assert_eq!(p1, Names { first: "Anne-Sophie".into(), last: "VAN DEN BROECK".into() });
+        assert_eq!(p2, Names { first: "Kevin".into(), last: "OSTYN".into() });
+
+        // Women system 4: game 6 is the double (slot 3 vs slot 3)
+        let mut women = json!({
+            "matchSystemId": 4,
+            "home": {
+                "players": [{ "name": "PEETERS Els" }, { "name": "JANSSENS An" }, { "name": "SMETS Bea" }],
+                "doubles": ["1/3"],
+            },
+            "away": {
+                "players": [{ "name": "MAES Sofie" }, { "name": "JACOBS Lotte" }, { "name": "WILLEMS Kim" }],
+                "doubles": [""],
+            },
+            "results": vec![json!([]); 10],
+        });
+        let (p1, p2) = game_names(&women, 6).unwrap();
+        // Double: top line (last) = player 1 surname, bottom line (first) = player 2 surname
+        assert_eq!(p1, Names { last: "PEETERS".into(), first: "SMETS".into() });
+        // Unchosen double falls back to "Dubbel"
+        assert_eq!(p2, Names { last: "Dubbel".into(), first: "".into() });
+        // Once away double is picked, both surnames appear
+        women["away"]["doubles"][0] = json!("2/3");
+        let (_, p2) = game_names(&women, 6).unwrap();
+        assert_eq!(p2, Names { last: "JACOBS".into(), first: "WILLEMS".into() });
+    }
+
+    #[test]
+    fn auto_send_persists_and_cleans_up() {
+        let db = db::memory();
+        db.save_device("W1", "b1", "Tafel 1").unwrap();
+        let row = AutoSendRow {
+            club: "W1".into(),
+            account: "jan".into(),
+            info: AutoSend { device: "b1".into(), sheet: "S/1".into(), game: 2, send_at: 180_000 },
+        };
+        db.save_auto_send(&row).unwrap();
+        assert_eq!(db.auto_sends().unwrap(), vec![row.clone()]);
+        assert_eq!(db.auto_sends_of("W1").unwrap(), vec![row.info.clone()]);
+        assert!(db.auto_sends_of("W2").unwrap().is_empty());
+        // Unlinking the finished game keeps the pending auto-send intact.
+        db.link_board(&link(None)).unwrap();
+        db.unlink_board("b1").unwrap();
+        assert_eq!(db.auto_sends_of("W1").unwrap(), vec![row.info.clone()]);
+        // Deleting the device removes its pending auto-send too.
+        db.delete_device("W1", "b1").unwrap();
+        assert!(db.auto_sends().unwrap().is_empty());
+    }
+
+    fn test_app() -> Arc<App> {
+        let db = Arc::new(db::memory());
+        let key = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, [7u8; 32]);
+        Arc::new(App {
+            tabt: crate::tabt::Tabt::new("http://127.0.0.1:1".into(), None),
+            db,
+            crypto: crate::crypto::Crypto::load(Some(key), std::path::Path::new("/nonexistent")).unwrap(),
+            cookie_secure: false,
+            upload_enabled: false,
+            events: tokio::sync::broadcast::channel(32).0,
+            boards: Boards {
+                client: None,
+                live: Mutex::new(HashMap::new()),
+                auto_send: Mutex::new(HashMap::new()),
+                auto_send_seq: AtomicU64::new(1),
+            },
+            uploads: crate::uploader::Uploads::default(),
+            watchers: crate::poller::Watchers::default(),
+        })
+    }
+
+    #[tokio::test]
+    async fn auto_send_lifecycle_and_recheck() {
+        let app = test_app();
+        let mut rx = app.events.subscribe();
+        app.db.save_device("W1", "b1", "Tafel 1").unwrap();
+        let mut doc = men_sheet();
+        let win = json!([{ "l": "11", "r": "5" }, { "l": "11", "r": "5" }, { "l": "11", "r": "5" }]);
+        doc["results"][0] = win.clone();
+        app.db.create_sheet("W1", &crate::sheets::Sheet { id: "S/1".into(), rev: 1, day: "2026-12-11".into(), season: 27, doc }, "jan").unwrap();
+
+        let l0 = Link { game: 0, ..link(None) };
+        app.db.link_board(&l0).unwrap();
+        plan_auto_send(&app, &l0, 10_000).unwrap();
+
+        // Scheduled for game 2 at 10_000 + 180_000 and broadcast to browsers.
+        assert_eq!(
+            app.db.auto_sends_of("W1").unwrap(),
+            vec![AutoSend { device: "b1".into(), sheet: "S/1".into(), game: 2, send_at: 10_000 + AUTO_SEND_DELAY_MS }]
+        );
+        let (_, ev) = rx.try_recv().unwrap();
+        let ev: Value = serde_json::from_str(&ev).unwrap();
+        assert_eq!(ev["type"], "board");
+        assert_eq!(ev["autoSend"]["game"], 2);
+        assert_eq!(ev["autoSend"]["sendAt"], 10_000 + AUTO_SEND_DELAY_MS);
+
+        // Detaching the finished game after the 30s undo window does NOT cancel the auto-send.
+        detach(&app, "W1", "b1", None).unwrap();
+        let (_, ev) = rx.try_recv().unwrap();
+        let ev: Value = serde_json::from_str(&ev).unwrap();
+        assert_eq!(ev["state"], Value::Null);
+        assert!(ev.get("autoSend").is_none());
+        assert_eq!(app.db.auto_sends_of("W1").unwrap().len(), 1);
+
+        // Correcting a set score in game 0 keeps the countdown for game 2 alive.
+        let fix0 = vec![Op { p: vec![json!("results"), json!(0), json!(0)], v: json!({ "l": "11", "r": "6" }) }];
+        app.db.apply_ops("W1", "S/1", "c1", 1, &fix0, "jan").unwrap();
+        recheck_auto_sends(&app, "W1", "S/1").unwrap();
+        assert_eq!(app.db.auto_sends_of("W1").unwrap().len(), 1);
+
+        // Entering a manual score (e.g. WO) in game 2 cancels the auto-send for game 2.
+        let wo2 = vec![Op { p: vec![json!("results"), json!(2)], v: json!([{ "l": "", "r": "WO" }]) }];
+        app.db.apply_ops("W1", "S/1", "c1", 2, &wo2, "jan").unwrap();
+        recheck_auto_sends(&app, "W1", "S/1").unwrap();
+        assert!(app.db.auto_sends_of("W1").unwrap().is_empty());
+        let (_, ev) = rx.try_recv().unwrap();
+        let ev: Value = serde_json::from_str(&ev).unwrap();
+        assert_eq!(ev["autoSend"], Value::Null);
+
+        // Planning again now targets game 4; unassigning b1 from table 0 cancels it.
+        plan_auto_send(&app, &Link { game: 2, ..link(None) }, 20_000).unwrap();
+        assert_eq!(app.db.auto_sends_of("W1").unwrap()[0].game, 4);
+        let _ = rx.try_recv();
+        let clear_table = vec![Op { p: vec![json!("tables"), json!(0), json!("device")], v: Value::Null }];
+        app.db.apply_ops("W1", "S/1", "c1", 3, &clear_table, "jan").unwrap();
+        recheck_auto_sends(&app, "W1", "S/1").unwrap();
+        assert!(app.db.auto_sends_of("W1").unwrap().is_empty());
+        let (_, ev) = rx.try_recv().unwrap();
+        let ev: Value = serde_json::from_str(&ev).unwrap();
+        assert_eq!(ev["autoSend"], Value::Null);
     }
 }

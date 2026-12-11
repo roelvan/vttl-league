@@ -578,6 +578,7 @@ export function connect() {
     if (opens++) {
       catchUpVttl(c);
       reloadDays(c);
+      for (const l of listeners) l({ type: 'resync' });
     }
     await refreshAll(c);
     scheduleFlush(0);

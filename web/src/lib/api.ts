@@ -7,7 +7,7 @@
 import type { Me, Member, PlayerInfo, ClubInfo, MatchList, TeamMatch, DivisionView, RankingEntry, PlayerCategory, MatchSystem, Season, Club } from './types';
 import type { Sheet } from './sheet/types';
 import type { Op } from './sheet/ops';
-import type { Device, BoardState } from './boards.svelte';
+import type { Device, BoardState, AutoSend } from './boards.svelte';
 
 export interface BoardLink {
   device: string;
@@ -158,6 +158,7 @@ export const api = {
   saveDevice: (id: string, alias: string) => request<void>('PUT', '/api/devices', { id, alias }),
   deleteDevice: (id: string) => request<void>('DELETE', `/api/devices?id=${encodeURIComponent(id)}`),
   boardStates: () => request<BoardState[]>('GET', '/api/boards'),
+  boardAutoSends: () => request<AutoSend[]>('GET', '/api/boards/auto-send'),
   linkBoard: (b: BoardLink) => request<BoardState>('POST', '/api/boards/link', b),
   unlinkBoard: (device: string) => request<void>('POST', '/api/boards/unlink', { device }),
   // Public, read-only (no login): anyone with the link follows live.
@@ -176,7 +177,7 @@ export const api = {
   publicPlayer: (club: string, id: number) => request<PlayerInfo | null>('GET', `/api/public/player?club=${encodeURIComponent(club)}&id=${id}`),
   /** As `warmPlayers`, for a spectator: the server only gets the players of a line-up of the club. */
   publicWarmPlayers: (club: string, ids: number[]) => request<void>('POST', '/api/public/players/warm', { club, ids }),
-  publicBoards: (club: string) => request<{ devices: Device[]; states: BoardState[] }>('GET', `/api/public/boards?club=${encodeURIComponent(club)}`),
+  publicBoards: (club: string) => request<{ devices: Device[]; states: BoardState[]; autoSends?: AutoSend[] }>('GET', `/api/public/boards?club=${encodeURIComponent(club)}`),
   sheetOps: (id: string, clientId: string, seq: number, ops: Op[]) =>
     request<{ rev: number; seq: number }>('POST', '/api/sheet/ops', { id, clientId, seq, ops }),
 };

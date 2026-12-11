@@ -75,6 +75,8 @@ export interface BoardLive {
   timeout: BoardTimeout | null;
   /** Set point, match point or deuce in the linked game. */
   moment: Moment;
+  /** Pending automatic send of the next game to this board (3 min after a finished game). */
+  autoSend?: { game: number; sendAt: number } | null;
 }
 
 export interface LiveView {

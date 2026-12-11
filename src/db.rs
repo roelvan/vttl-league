@@ -55,6 +55,8 @@ const MIGRATIONS: &[&str] = &[
     crate::boards::MIGRATION_OLD_MATCH,
     // 9: keep old_match when a board is unlinked, so its late updates still do not count for the next game
     crate::boards::MIGRATION_ACTIVE,
+    // 10: pending automatic sends of the next game to a scoreboard after a finished game
+    crate::boards::MIGRATION_AUTO_SEND,
 ];
 
 /// Sessions end after this many seconds without use.

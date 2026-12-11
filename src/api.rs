@@ -95,6 +95,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/uploads", get(upload_log))
         .route("/api/devices", get(boards::list_devices).put(boards::save_device).delete(boards::delete_device))
         .route("/api/boards", get(boards::states))
+        .route("/api/boards/auto-send", get(boards::auto_sends))
         .route("/api/boards/link", post(boards::link))
         .route("/api/boards/unlink", post(boards::unlink))
         .route("/api/public/clubs", get(public::clubs))
