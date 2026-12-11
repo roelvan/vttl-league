@@ -13,7 +13,7 @@
   import { isWithdrawn, nightCard, placeClass } from '../lib/night';
   import { navigate, link } from '../lib/router.svelte';
   import { urls, clubPath } from '../lib/nav';
-  import { shortDate } from '../lib/format';
+  import { inWeekOf, shortDate, todayIso } from '../lib/format';
   import { isPublic, viewClub } from '../lib/viewer.svelte';
   import { fromVttl } from '../lib/sheet/create';
   import { importOps } from '../lib/sheet/vttl';
@@ -104,7 +104,7 @@
       <label class="day">
         Week {now.week}{' · '}{span(now)}
         <select value={now.week} onchange={(e) => go(e.currentTarget.value)} aria-label="Kies een week">
-          {#each view!.weeks as w (w.week)}<option value={w.week}>Week {w.week} · {span(w)}</option>{/each}
+          {#each view!.weeks as w (w.week)}<option value={w.week}>{inWeekOf(todayIso(), w.from, w.to) ? '👉 ' : ''}Week {w.week} · {span(w)}</option>{/each}
         </select>
       </label>
       <button class="btn ghost" type="button" onclick={() => go(next?.week)} disabled={!next} aria-label="Volgende week"><Icon name="right" /></button>

@@ -12,7 +12,7 @@
   import { nightCard, matchesOn, matchDays } from '../lib/night';
   import { navigate } from '../lib/router.svelte';
   import { urls } from '../lib/nav';
-  import { longDate, shortDate } from '../lib/format';
+  import { inWeekOf, longDate, shortDate, todayIso } from '../lib/format';
   import type { MatchRow, Team } from '../lib/types';
 
   let {
@@ -75,11 +75,12 @@
   });
 
   const go = (d: string | undefined) => d && navigate(urls.day(d));
-  /** The match days of the list, each with its week. The day on screen is always in it, also without matches. */
+  /** The match days of the list, each with its week. The day on screen is always in it, also without matches.
+   *  A pointing hand marks the match days in the calendar week of today. */
   const dayOptions = $derived(
     (days.includes(day) ? days : [...days, day].sort()).map((d) => {
       const w = rows.find((r) => r.date === d && r.week)?.week;
-      return { day: d, label: `${shortDate(d)}${w ? ` · week ${w}` : ''}` };
+      return { day: d, label: `${inWeekOf(todayIso(), d) ? '👉 ' : ''}${shortDate(d)}${w ? ` · week ${w}` : ''}` };
     }),
   );
 </script>

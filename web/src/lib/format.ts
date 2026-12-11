@@ -13,6 +13,16 @@ const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart
 
 export const todayIso = () => iso(new Date());
 
+/** True when a day, or a span of days, has a day in the calendar week (Monday until Sunday) of `today`. */
+export function inWeekOf(today: string, from: string, to = from) {
+  if (!from || !to) return false;
+  const monday = parse(today);
+  monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+  const sunday = new Date(monday);
+  sunday.setDate(monday.getDate() + 6);
+  return from <= iso(sunday) && to >= iso(monday);
+}
+
 /** The Saturday to show by default: the last one from Saturday until Monday evening, from Tuesday the next one. */
 export function playDayIso(now = new Date()) {
   const d = new Date(now.getFullYear(), now.getMonth(), now.getDate());
