@@ -3,6 +3,7 @@ mod app;
 mod auth;
 mod boards;
 mod crypto;
+mod mirror;
 mod poller;
 mod public;
 mod rules;
@@ -56,6 +57,7 @@ async fn main() -> anyhow::Result<()> {
         boards,
         uploads: uploader::Uploads::default(),
         watchers: poller::Watchers::default(),
+        mirror: mirror::MirrorState::default(),
     });
     boards::restore(&app)?;
     if let Some(eventloop) = mqtt {

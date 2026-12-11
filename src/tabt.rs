@@ -10,7 +10,7 @@
 
 use crate::xml::{self, Node, escape};
 use anyhow::{Result, anyhow};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -98,7 +98,7 @@ pub struct Season {
     pub is_current: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Venue {
     pub name: String,
@@ -243,7 +243,7 @@ pub struct MatchSystem {
     pub defs: Vec<MatchDef>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Player {
     pub position: i64,
@@ -255,7 +255,7 @@ pub struct Player {
     pub is_forfeited: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DoubleTeam {
     pub position: i64,
@@ -264,7 +264,7 @@ pub struct DoubleTeam {
     pub is_forfeited: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IndividualResult {
     pub position: i64,
@@ -278,7 +278,7 @@ pub struct IndividualResult {
     pub scores: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MatchDetails {
     pub details_created: bool,
@@ -295,7 +295,7 @@ pub struct MatchDetails {
     pub away_score: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TeamMatch {
     pub match_id: String,
@@ -325,7 +325,7 @@ pub struct TeamMatch {
 }
 
 /// One team in the standings of a division.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RankingEntry {
     pub position: i64,
@@ -356,7 +356,8 @@ pub struct TestResult {
 
 pub const TTL_NONE: Duration = Duration::ZERO;
 pub const TTL_SHORT: Duration = Duration::from_secs(60);
-/// The season of a club (about 800 kB). The poller keeps the match days fresh.
+/// The season of a club (about 800 kB). Used by tests; production reads go through `src/mirror.rs`.
+#[cfg(test)]
 pub const TTL_SEASON: Duration = Duration::from_secs(600);
 /// A day answer of the poller stays on top of the season for today and this many days back,
 /// minus one. The poller refreshes the season each day, so older day answers are not needed.
@@ -660,9 +661,8 @@ impl Tabt {
     }
 
     /// All matches of a club in a season (home and away), with details.
-    ///
-    /// The season answer is large, so it is refreshed seldom. On a match day the poller asks
-    /// for the matches of that day only (`refresh_day`): those newer answers go on top here.
+    /// Used by tests; production reads go through `src/mirror.rs`.
+    #[cfg(test)]
     pub async fn club_matches(&self, c: Option<&Creds>, season: i64, club: &str) -> Result<Vec<TeamMatch>> {
         let (at, r) = self.call_at(c, "GetMatchesRequest", &season_fields(club, season), TTL_SEASON, false).await?;
         Ok(self.with_days(at, &r, season, club))
@@ -713,74 +713,84 @@ impl Tabt {
         list.into_iter().map(|x| x.1).collect()
     }
 
-    /// When the data of match `m` in `club_matches` came from VTTL (Unix ms): the newest of the
-    /// season answer, the answer of its day when that one is on top, and a read-back after an
-    /// upload (`note_match`). None without a season in the cache.
-    pub fn match_fetched_at(&self, season: i64, club: &str, m: &TeamMatch) -> Option<i64> {
-        let (at, _) = self.peek("GetMatchesRequest", &season_fields(club, season))?;
-        let now = now_ms() / 1000;
-        let on_top = (0..OVERLAY_DAYS).any(|back| crate::when::local_day(now - back * 86400) == m.date);
-        let day_at = if on_top { self.day_fetched_at(season, club, &m.date) } else { None };
-        let held_at = self.inner.held.lock().unwrap().get(&(club.to_string(), season, m.match_id.clone())).map(|x| x.0);
-        Some(at.max(day_at.unwrap_or(0)).max(held_at.unwrap_or(0)))
-    }
-
     /// Gets the season of a club from VTTL now.
+    #[cfg(test)]
     pub async fn refresh_club_matches(&self, c: Option<&Creds>, season: i64, club: &str) -> Result<()> {
         self.call_fresh(c, "GetMatchesRequest", &season_fields(club, season)).await.map(|_| ())
     }
 
+    /// Direct fresh fetch of a club's full season with details, returning (fetched_at_ms, matches).
+    pub async fn fetch_club_matches(&self, c: Option<&Creds>, season: i64, club: &str) -> Result<(i64, Vec<TeamMatch>)> {
+        let r = self.call_fresh(c, "GetMatchesRequest", &season_fields(club, season)).await?;
+        let at = now_ms();
+        Ok((at, r.children("TeamMatchesEntries").map(team_match).collect()))
+    }
+
     /// Gets the matches of a club on one day ("2026-11-14") from VTTL now.
+    #[cfg(test)]
     pub async fn refresh_day(&self, c: Option<&Creds>, season: i64, club: &str, day: &str) -> Result<()> {
         self.call_fresh(c, "GetMatchesRequest", &day_fields(club, season, day)).await.map(|_| ())
     }
 
+    /// Direct fresh fetch of a club's matches on one day with details, returning (fetched_at_ms, matches).
+    pub async fn fetch_day(&self, c: Option<&Creds>, season: i64, club: &str, day: &str) -> Result<(i64, Vec<TeamMatch>)> {
+        let r = self.call_fresh(c, "GetMatchesRequest", &day_fields(club, season, day)).await?;
+        let at = now_ms();
+        Ok((at, r.children("TeamMatchesEntries").map(team_match).collect()))
+    }
+
     /// When `refresh_day` last had an answer for this day (Unix ms).
+    #[cfg(test)]
     pub fn day_fetched_at(&self, season: i64, club: &str, day: &str) -> Option<i64> {
         self.peek("GetMatchesRequest", &day_fields(club, season, day)).map(|(at, _)| at)
     }
 
-    /// The calendar of a division: all its matches, without details.
-    pub async fn division_calendar(&self, c: Option<&Creds>, season: i64, division: i64) -> Result<Vec<TeamMatch>> {
-        let r = self
-            .call(c, "GetMatchesRequest", &[("DivisionId", division.to_string()), ("Season", season.to_string())], TTL_SEASON)
-            .await?;
-        Ok(r.children("TeamMatchesEntries").map(team_match).collect())
+    /// Cached division calendar from legacy `vttl_cache`, if present (for seamless upgrade seeding).
+    pub fn peek_division_calendar(&self, season: i64, division: i64) -> Option<(i64, Vec<TeamMatch>)> {
+        let (at, r) = self.peek("GetMatchesRequest", &[("DivisionId", division.to_string()), ("Season", season.to_string())])?;
+        Some((at, r.children("TeamMatchesEntries").map(team_match).collect()))
     }
 
-    /// The matches of a division in one week, with details.
-    pub async fn division_week(&self, c: Option<&Creds>, season: i64, division: i64, week: &str) -> Result<Vec<TeamMatch>> {
+    /// Direct fresh fetch of a division's calendar (without details).
+    pub async fn fetch_division_calendar(&self, c: Option<&Creds>, season: i64, division: i64) -> Result<(i64, Vec<TeamMatch>)> {
+        let r = self.call_fresh(c, "GetMatchesRequest", &[("DivisionId", division.to_string()), ("Season", season.to_string())]).await?;
+        let at = now_ms();
+        Ok((at, r.children("TeamMatchesEntries").map(team_match).collect()))
+    }
+
+    /// Cached division week from legacy `vttl_cache`, if present (for seamless upgrade seeding).
+    pub fn peek_division_week(&self, season: i64, division: i64, week: &str) -> Option<(i64, Vec<TeamMatch>)> {
+        let (at, r) = self.peek(
+            "GetMatchesRequest",
+            &[("DivisionId", division.to_string()), ("Season", season.to_string()), ("WeekName", week.into()), ("WithDetails", "true".into())],
+        )?;
+        Some((at, r.children("TeamMatchesEntries").map(team_match).collect()))
+    }
+
+    /// Direct fresh fetch of a division's matches in one week, with details.
+    pub async fn fetch_division_week(&self, c: Option<&Creds>, season: i64, division: i64, week: &str) -> Result<(i64, Vec<TeamMatch>)> {
         let r = self
-            .call_or_stale(
+            .call_fresh(
                 c,
                 "GetMatchesRequest",
                 &[("DivisionId", division.to_string()), ("Season", season.to_string()), ("WeekName", week.into()), ("WithDetails", "true".into())],
-                TTL_SHORT,
             )
             .await?;
-        Ok(r.children("TeamMatchesEntries").map(team_match).collect())
+        let at = now_ms();
+        Ok((at, r.children("TeamMatchesEntries").map(team_match).collect()))
     }
 
-    /// The standings of a division, not older than `ttl`. A division id is of one season, so
-    /// there is no season here.
-    pub async fn division_ranking(&self, c: Option<&Creds>, division: i64, ttl: Duration) -> Result<Vec<RankingEntry>> {
-        let r = self.call_or_stale(c, "GetDivisionRankingRequest", &[("DivisionId", division.to_string())], ttl).await?;
-        Ok(r.children("RankingEntries")
-            .map(|e| RankingEntry {
-                position: e.i("Position"),
-                team: e.s("Team").trim().to_string(),
-                team_club: e.s("TeamClub"),
-                played: e.i("GamesPlayed"),
-                won: e.i("GamesWon"),
-                lost: e.i("GamesLost"),
-                draw: e.i("GamesDraw"),
-                games_won: e.i("IndividualMatchesWon"),
-                games_lost: e.i("IndividualMatchesLost"),
-                sets_won: e.i("IndividualSetsWon"),
-                sets_lost: e.i("IndividualSetsLost"),
-                points: e.i("Points"),
-            })
-            .collect())
+    /// Cached division ranking from legacy `vttl_cache`, if present (for seamless upgrade seeding).
+    pub fn peek_division_ranking(&self, division: i64) -> Option<(i64, Vec<RankingEntry>)> {
+        let (at, r) = self.peek("GetDivisionRankingRequest", &[("DivisionId", division.to_string())])?;
+        Some((at, parse_ranking(&r)))
+    }
+
+    /// Direct fresh fetch of a division's standings.
+    pub async fn fetch_division_ranking(&self, c: Option<&Creds>, division: i64) -> Result<(i64, Vec<RankingEntry>)> {
+        let r = self.call_fresh(c, "GetDivisionRankingRequest", &[("DivisionId", division.to_string())]).await?;
+        let at = now_ms();
+        Ok((at, parse_ranking(&r)))
     }
 
     /// One match. `fresh` skips the cache (the read-back after an upload).
@@ -927,6 +937,25 @@ fn player_fields(unique_index: i64) -> [(&'static str, String); 3] {
 }
 
 // ---------------------------------------------------------------- parsing
+
+fn parse_ranking(r: &Node) -> Vec<RankingEntry> {
+    r.children("RankingEntries")
+        .map(|e| RankingEntry {
+            position: e.i("Position"),
+            team: e.s("Team").trim().to_string(),
+            team_club: e.s("TeamClub"),
+            played: e.i("GamesPlayed"),
+            won: e.i("GamesWon"),
+            lost: e.i("GamesLost"),
+            draw: e.i("GamesDraw"),
+            games_won: e.i("IndividualMatchesWon"),
+            games_lost: e.i("IndividualMatchesLost"),
+            sets_won: e.i("IndividualSetsWon"),
+            sets_lost: e.i("IndividualSetsLost"),
+            points: e.i("Points"),
+        })
+        .collect()
+}
 
 fn player_info(m: &Node, fetched_at: i64) -> PlayerInfo {
     // "V" (victory) or "D" (defeat). Anything else is not a played game.

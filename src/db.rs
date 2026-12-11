@@ -57,6 +57,8 @@ const MIGRATIONS: &[&str] = &[
     crate::boards::MIGRATION_ACTIVE,
     // 10: pending automatic sends of the next game to a scoreboard after a finished game
     crate::boards::MIGRATION_AUTO_SEND,
+    // 11: normalized SQLite mirror of VTTL matches, division standings and sync watermarks
+    crate::mirror::MIGRATION,
 ];
 
 /// Sessions end after this many seconds without use.

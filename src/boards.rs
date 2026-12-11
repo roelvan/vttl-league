@@ -1661,6 +1661,7 @@ mod tests {
             },
             uploads: crate::uploader::Uploads::default(),
             watchers: crate::poller::Watchers::default(),
+            mirror: crate::mirror::MirrorState::default(),
         })
     }
 

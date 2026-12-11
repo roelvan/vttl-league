@@ -311,7 +311,7 @@ async fn run_ws(app: Arc<App>, club: String, mut socket: WebSocket) {
     loop {
         tokio::select! {
             ev = rx.recv() => match ev {
-                Ok((c, text)) if c == club => {
+                Ok((c, text)) if crate::api::same_club(&c, &club) => {
                     if socket.send(Message::Text(text.as_str().into())).await.is_err() { break; }
                 }
                 Ok(_) => {}

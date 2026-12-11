@@ -4,9 +4,10 @@
 //! VTTL data is read without credentials; the TabT cache is shared, so spectators mostly hit
 //! the cache that the club's own users fill.
 
-use crate::api::{ApiError, division_rows, match_list, same_club};
+use crate::api::{ApiError, MatchDetail, division_rows, match_list, same_club};
 use crate::app::App;
 use crate::boards::{BoardState, Device};
+use crate::mirror;
 use crate::sheets::Sheet;
 use crate::tabt::TeamMatch;
 use axum::Json;
@@ -68,7 +69,7 @@ pub fn scrub(mut s: Sheet) -> Sheet {
 pub fn public_message(text: &str) -> Option<String> {
     let mut v: Value = serde_json::from_str(text).ok()?;
     let t = v.get("type")?.as_str()?;
-    if !matches!(t, "ops" | "sheet" | "board" | "resync" | "vttl") {
+    if !matches!(t, "ops" | "sheet" | "board" | "resync" | "vttl" | "division" | "ranking") {
         return None;
     }
     if let Some(o) = v.as_object_mut() {
@@ -110,6 +111,33 @@ pub async fn club(State(app): State<Arc<App>>, Query(q): Query<ClubQuery>) -> Re
     Ok(Json(list))
 }
 
+/// Public batch club-night endpoint: scrubbed stored sheets, full VTTL matches for that day,
+/// and division standings for the teams playing that day, in one response.
+pub async fn day(State(app): State<Arc<App>>, Query(q): Query<DayQuery>) -> Result<Json<Value>, ApiError> {
+    if q.day.len() != 10 {
+        return Err(ApiError::BadRequest("Ongeldige datum".into()));
+    }
+    let club = &known_club(&app, &q.club).await?;
+    let season = app.tabt.current_season(None).await.map_err(|e| ApiError::Vttl(e.to_string()))?;
+    let sheets: Vec<Sheet> = app.db.sheets_on(club, &q.day)?.into_iter().map(scrub).collect();
+    let matches = mirror::club_day(&app, None, season, club, &q.day).await.map_err(|e| ApiError::Vttl(e.to_string()))?;
+    let mut div_ids: Vec<i64> = matches.iter().map(|mm| mm.m.division_id).filter(|id| *id > 0).collect();
+    div_ids.sort_unstable();
+    div_ids.dedup();
+    let rank_res =
+        futures_util::future::join_all(div_ids.iter().map(|id| mirror::division_ranking(&app, None, season, *id, false, club))).await;
+    let rankings: serde_json::Map<String, Value> =
+        div_ids.iter().zip(rank_res).filter_map(|(id, r)| r.ok().filter(|v| !v.is_empty()).map(|v| (id.to_string(), json!(v)))).collect();
+    let detail_rows: Vec<MatchDetail> = matches.into_iter().map(|mm| MatchDetail { m: mm.m, fetched_at: Some(mm.fetched_at) }).collect();
+    Ok(Json(json!({
+        "season": season,
+        "day": q.day,
+        "sheets": sheets,
+        "matches": detail_rows,
+        "rankings": Value::Object(rankings),
+    })))
+}
+
 #[derive(Deserialize)]
 pub struct DivisionQuery {
     club: String,
@@ -125,14 +153,39 @@ pub async fn division(State(app): State<Arc<App>>, Query(q): Query<DivisionQuery
     let season = app.tabt.current_season(None).await.map_err(vttl)?;
     let divisions = app.tabt.divisions(None, season).await.map_err(vttl)?;
     let division = divisions.iter().find(|d| d.id == q.id).ok_or_else(|| ApiError::NotFound(format!("Afdeling {} niet gevonden", q.id)))?;
-    let (calendar, ranking) = tokio::join!(app.tabt.division_calendar(None, season, q.id), app.tabt.division_ranking(None, q.id, crate::tabt::TTL_SHORT));
-    let weeks = weeks_of(&calendar.map_err(vttl)?);
     let today = crate::when::local_day(crate::tabt::now_ms() / 1000);
+
+    // When the caller already picked a week, load calendar, standings and week in parallel.
+    let (calendar, ranking, pre_week) = if let Some(req_week) = q.week.as_deref().filter(|w| !w.is_empty()) {
+        let (c, r, w) = tokio::join!(
+            mirror::division_calendar(&app, None, season, q.id),
+            mirror::division_ranking(&app, None, season, q.id, true, club),
+            mirror::division_week(&app, None, season, q.id, req_week, club),
+        );
+        (c, r, Some((req_week.to_string(), w)))
+    } else {
+        let (c, r) = tokio::join!(
+            mirror::division_calendar(&app, None, season, q.id),
+            mirror::division_ranking(&app, None, season, q.id, true, club),
+        );
+        (c, r, None)
+    };
+
+    let weeks = weeks_of(&calendar.map_err(vttl)?);
     let week = match q.week.as_deref().filter(|w| weeks.iter().any(|x| x.0 == *w)) {
         Some(w) => w.to_string(),
         None => current_week(&weeks, &today).unwrap_or_default(),
     };
-    let matches = if week.is_empty() { Vec::new() } else { app.tabt.division_week(None, season, q.id, &week).await.map_err(vttl)? };
+    let mirror_matches = if week.is_empty() {
+        Vec::new()
+    } else if let Some((req_week, res)) = pre_week
+        && req_week == week
+    {
+        res.map_err(vttl)?
+    } else {
+        mirror::division_week(&app, None, season, q.id, &week, club).await.map_err(vttl)?
+    };
+    let matches: Vec<TeamMatch> = mirror_matches.into_iter().map(|mm| mm.m).collect();
     Ok(Json(json!({
         "season": season,
         "division": division,
@@ -146,7 +199,7 @@ pub async fn division(State(app): State<Arc<App>>, Query(q): Query<DivisionQuery
 }
 
 /// The standings of the divisions of the teams of a club, by division id: the place of a team
-/// in the club night cards. One VTTL call per division, so the answers stay for ten minutes.
+/// in the club night cards. Served immediately from SQLite when warm.
 pub async fn rankings(State(app): State<Arc<App>>, Query(q): Query<ClubQuery>) -> Result<Json<Value>, ApiError> {
     let club = &known_club(&app, &q.club).await?;
     let vttl = |e: anyhow::Error| ApiError::Vttl(e.to_string());
@@ -154,7 +207,7 @@ pub async fn rankings(State(app): State<Arc<App>>, Query(q): Query<ClubQuery>) -
     let mut ids: Vec<i64> = app.tabt.teams(None, season, club).await.map_err(vttl)?.iter().map(|t| t.division_id).collect();
     ids.sort_unstable();
     ids.dedup();
-    let all = futures_util::future::join_all(ids.iter().map(|id| app.tabt.division_ranking(None, *id, crate::tabt::TTL_SEASON))).await;
+    let all = futures_util::future::join_all(ids.iter().map(|id| mirror::division_ranking(&app, None, season, *id, false, club))).await;
     // A division without standings (a cup, or a failed call) is left out.
     let out: serde_json::Map<String, Value> =
         ids.iter().zip(all).filter_map(|(id, r)| r.ok().filter(|r| !r.is_empty()).map(|r| (id.to_string(), json!(r)))).collect();
@@ -193,15 +246,15 @@ pub async fn sheet(State(app): State<Arc<App>>, Query(q): Query<IdQuery>) -> Res
         .ok_or_else(|| ApiError::NotFound(format!("Wedstrijd {} heeft nog geen live gegevens", q.id)))
 }
 
-pub async fn team_match(State(app): State<Arc<App>>, Query(q): Query<IdQuery>) -> Result<Json<TeamMatch>, ApiError> {
+pub async fn team_match(State(app): State<Arc<App>>, Query(q): Query<IdQuery>) -> Result<Json<MatchDetail>, ApiError> {
     let club = &known_club(&app, &q.club).await?;
     let season = app.tabt.current_season(None).await.map_err(|e| ApiError::Vttl(e.to_string()))?;
-    let matches = app.tabt.club_matches(None, season, club).await.map_err(|e| ApiError::Vttl(e.to_string()))?;
-    matches
-        .into_iter()
-        .find(|m| m.match_id == q.id && (same_club(&m.home_club, club) || same_club(&m.away_club, club)))
-        .map(Json)
-        .ok_or_else(|| ApiError::NotFound(format!("Wedstrijd {} niet gevonden", q.id)))
+    let mm = mirror::one_match(&app, None, season, club, &q.id)
+        .await
+        .map_err(|e| ApiError::Vttl(e.to_string()))?
+        .filter(|mm| same_club(&mm.m.home_club, club) || same_club(&mm.m.away_club, club))
+        .ok_or_else(|| ApiError::NotFound(format!("Wedstrijd {} niet gevonden", q.id)))?;
+    Ok(Json(MatchDetail { m: mm.m, fetched_at: Some(mm.fetched_at) }))
 }
 
 #[derive(Deserialize)]
@@ -254,6 +307,17 @@ async fn known_players(app: &App, club: &str, ids: Vec<i64>) -> Result<Vec<i64>,
         return Ok(known);
     }
     let season = app.tabt.current_season(None).await.map_err(|e| ApiError::Vttl(e.to_string()))?;
+    let mut still = Vec::new();
+    for id in rest {
+        if app.db.mirror_has_player(season, club, id)? {
+            known.push(id);
+        } else {
+            still.push(id);
+        }
+    }
+    if still.is_empty() {
+        return Ok(known);
+    }
     if let Some((_, matches)) = app.tabt.club_matches_cached(season, club) {
         let played: std::collections::HashSet<i64> = matches
             .iter()
@@ -261,7 +325,7 @@ async fn known_players(app: &App, club: &str, ids: Vec<i64>) -> Result<Vec<i64>,
             .flat_map(|d| d.home_players.iter().chain(&d.away_players))
             .map(|p| p.unique_index)
             .collect();
-        known.extend(rest.into_iter().filter(|id| played.contains(id)));
+        known.extend(still.into_iter().filter(|id| played.contains(id)));
     }
     Ok(known)
 }
@@ -336,6 +400,9 @@ mod tests {
         let v: Value = serde_json::from_str(&t).unwrap();
         assert_eq!(v["ops"][0]["v"], json!({ "ok": true }));
         assert_eq!(v["ops"][1]["v"], "by jan");
+        // Division and ranking background pushes pass through to spectators.
+        assert!(public_message(r#"{"type":"division","divisionId":9533,"week":"06"}"#).is_some());
+        assert!(public_message(r#"{"type":"ranking","divisionId":9533,"ranking":[]}"#).is_some());
     }
 
     #[test]

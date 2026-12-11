@@ -27,6 +27,7 @@
 use crate::api::{match_rows, same_club};
 use crate::app::App;
 use crate::db::{self, Db};
+use crate::mirror;
 use crate::tabt::{Creds, Team, TeamMatch};
 use crate::when::{local_day, local_unix};
 use crate::{rules, xml};
@@ -136,18 +137,25 @@ enum What<'a> {
     Day(&'a str),
 }
 
-/// Gets the season or one day of a club from VTTL, with the first login that VTTL accepts.
-/// A refusal by VTTL (a SOAP fault, for example a changed password) goes to the next login;
-/// no answer at all stops at once.
-async fn fetch(app: &App, club: &str, season: i64, turn: usize, what: What<'_>) -> anyhow::Result<()> {
+/// Gets the season or one day of a club from VTTL, with the first login that VTTL accepts,
+/// and upserts the answer into the SQLite mirror. Returns the matches whose content changed.
+async fn fetch(app: &App, club: &str, season: i64, turn: usize, what: What<'_>) -> anyhow::Result<Vec<TeamMatch>> {
     let mut last = None;
     for c in logins(app, club, turn) {
         let r = match what {
-            What::Season => app.tabt.refresh_club_matches(c.as_ref(), season, club).await,
-            What::Day(day) => app.tabt.refresh_day(c.as_ref(), season, club, day).await,
+            What::Season => app.tabt.fetch_club_matches(c.as_ref(), season, club).await,
+            What::Day(day) => app.tabt.fetch_day(c.as_ref(), season, club, day).await,
         };
         match r {
-            Ok(()) => return Ok(()),
+            Ok((at, matches)) => {
+                let changed = app.db.upsert_matches(season, at, &matches)?;
+                let scope = match what {
+                    What::Season => mirror::scope_club_season(season, club),
+                    What::Day(day) => mirror::scope_club_day(season, club, day),
+                };
+                app.db.touch_sync(&scope, at, !changed.is_empty())?;
+                return Ok(changed);
+            }
             Err(e) if e.downcast_ref::<xml::Fault>().is_some() => {
                 tracing::debug!(club, account = c.as_ref().map(|c| c.account.as_str()).unwrap_or("-"), "vttl refused: {e:#}");
                 last = Some(e);
@@ -159,6 +167,7 @@ async fn fetch(app: &App, club: &str, season: i64, turn: usize, what: What<'_>) 
 }
 
 /// The matches of `day` that are new or different in `after`, each one time.
+#[cfg(test)]
 fn changed<'a>(before: &[TeamMatch], after: &'a [TeamMatch], day: &str) -> Vec<&'a TeamMatch> {
     let mut seen = HashSet::new();
     after
@@ -168,26 +177,27 @@ fn changed<'a>(before: &[TeamMatch], after: &'a [TeamMatch], day: &str) -> Vec<&
 }
 
 /// Gets one day of a club from VTTL and tells the browsers of the club what changed.
-async fn refresh_day(app: &App, club: &str, season: i64, day: &str, turn: usize) -> anyhow::Result<()> {
-    let before = app.tabt.club_matches_cached(season, club).map(|c| c.1).unwrap_or_default();
-    refresh_day_from(app, club, season, day, turn, before).await
-}
-
-/// As `refresh_day`: `before` = the matches that the browsers of the club have now.
-async fn refresh_day_from(app: &App, club: &str, season: i64, day: &str, turn: usize, before: Vec<TeamMatch>) -> anyhow::Result<()> {
-    let fetched = fetch(app, club, season, turn, What::Day(day)).await;
-    let after = app.tabt.club_matches_cached(season, club).map(|c| c.1).unwrap_or_default();
-    let new = changed(&before, &after, day);
+async fn refresh_day(app: &Arc<App>, club: &str, season: i64, day: &str, turn: usize) -> anyhow::Result<()> {
+    let new = fetch(app, club, season, turn, What::Day(day)).await?;
     if new.is_empty() {
-        return fetched;
+        return Ok(());
     }
     // Both are in the cache: the match list needs them too.
     let (Ok(teams), Ok(divisions)) = (app.tabt.teams(None, season, club).await, app.tabt.divisions(None, season).await) else {
-        return fetched;
+        return Ok(());
     };
     tracing::debug!(club, day, matches = new.len(), "vttl poll: new data");
-    app.push(club, json!({ "type": "vttl", "season": season, "rows": match_rows(&new, &teams, &divisions, club) }));
-    fetched
+    let refs: Vec<&TeamMatch> = new.iter().collect();
+    app.push(club, json!({ "type": "vttl", "season": season, "rows": match_rows(&refs, &teams, &divisions, club) }));
+    // Refresh standings in the background for every division that had a changed match.
+    let mut divs: Vec<i64> = new.iter().map(|m| m.division_id).filter(|id| *id > 0).collect();
+    divs.sort_unstable();
+    divs.dedup();
+    for div in divs {
+        let scope = mirror::scope_div_rank(div);
+        mirror::spawn_div_rank_refresh(app, None, season, div, club.to_string(), scope);
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------- when to ask
@@ -303,26 +313,33 @@ async fn tick(app: &Arc<App>, states: &mut HashMap<String, ClubState>) -> anyhow
 
 async fn poll_club(app: &Arc<App>, club: &str, season: i64, now: i64, st: &mut ClubState) -> anyhow::Result<()> {
     // The calendar: once a day, and the first time for a new club.
-    let mut cached = app.tabt.club_matches_cached(season, club);
-    if cached.as_ref().is_none_or(|(at, _)| now - at / 1000 >= SEASON_EVERY) {
+    let season_scope = mirror::scope_club_season(season, club);
+    let mut season_sync = app.db.get_sync(&season_scope)?;
+    if season_sync.is_none_or(|(at, _)| now - at / 1000 >= SEASON_EVERY) {
         st.turn += 1;
-        fetch(app, club, season, st.turn, What::Season).await?;
-        tracing::debug!(club, "vttl poll: season");
-        cached = app.tabt.club_matches_cached(season, club);
+        let changed = fetch(app, club, season, st.turn, What::Season).await?;
+        tracing::debug!(club, changed = changed.len(), "vttl poll: season");
+        if !changed.is_empty() {
+            mirror::push_club_changes(app, season, club, &changed).await;
+        }
+        season_sync = app.db.get_sync(&season_scope)?;
     }
-    let Some((season_at, matches)) = cached else { return Ok(()) };
+    let Some((season_at, _)) = season_sync else { return Ok(()) };
 
     let today = local_day(now);
     st.complete_since.retain(|d, _| *d >= local_day(now - 86400));
     for day in [local_day(now - 86400), today] {
-        let of_day: Vec<&TeamMatch> = matches.iter().filter(|m| m.date == day && !m.is_bye).collect();
+        let day_matches = app.db.club_day_matches(season, club, &day)?;
+        let of_day: Vec<&TeamMatch> = day_matches.iter().map(|mm| &mm.m).filter(|m| !m.is_bye).collect();
         if of_day.is_empty() || of_day.iter().all(|m| m.is_validated) {
             continue;
         }
         let teams = app.tabt.teams(None, season, club).await.unwrap_or_default();
         let recorded: HashSet<String> = app.db.sheets_on(club, &day)?.into_iter().map(|s| s.id).collect();
         let e = evening(&day, club, &of_day, &teams, &recorded);
-        let last = app.tabt.day_fetched_at(season, club, &day).unwrap_or(0).max(season_at) / 1000;
+        let day_scope = mirror::scope_club_day(season, club, &day);
+        let day_at = app.db.get_sync(&day_scope)?.map(|x| x.0).unwrap_or(0);
+        let last = day_at.max(season_at) / 1000;
         if e.complete {
             st.complete_since.entry(day.clone()).or_insert(last);
         } else {
@@ -340,16 +357,16 @@ async fn poll_club(app: &Arc<App>, club: &str, season: i64, now: i64, st: &mut C
 }
 
 /// Gets one day of a club again in the background (after an upload: VTTL has new data).
-/// `held` = the match as the upload read it back from VTTL: from now on every reader gets it,
-/// also before the day answer comes and for a match of an earlier week.
+/// `held` = the match as the upload read it back from VTTL: immediately persisted in SQLite
+/// so every reader gets it right away, even before the day answer arrives or after a restart.
 pub fn refresh_day_soon(app: &Arc<App>, club: &str, season: i64, day: &str, held: Option<&TeamMatch>) {
-    let before = app.tabt.club_matches_cached(season, club).map(|c| c.1).unwrap_or_default();
     if let Some(m) = held {
+        mirror::note_match(app, season, m);
         app.tabt.note_match(season, club, m);
     }
     let (app, club, day) = (app.clone(), club.to_string(), day.to_string());
     tokio::spawn(async move {
-        if let Err(e) = refresh_day_from(&app, &club, season, &day, 0, before).await {
+        if let Err(e) = refresh_day(&app, &club, season, &day, 0).await {
             tracing::warn!(club, day, "vttl refresh after upload: {e:#}");
         }
     });

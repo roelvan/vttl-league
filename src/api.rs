@@ -3,9 +3,10 @@
 use crate::app::App;
 use crate::auth::{self, User};
 use crate::boards;
-use crate::public;
 use crate::crypto;
 use crate::db::{self, Account};
+use crate::mirror;
+use crate::public;
 use crate::sheets;
 use crate::tabt::{self, Creds, TeamMatch};
 use axum::extract::{Query, State};
@@ -82,6 +83,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/seasons", get(seasons))
         .route("/api/club", get(club))
         .route("/api/club/matches", get(club_matches))
+        .route("/api/club/day", get(club_day))
         .route("/api/club/members", get(club_members))
         .route("/api/match", get(match_detail))
         .route("/api/clubs", get(clubs))
@@ -100,6 +102,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/boards/unlink", post(boards::unlink))
         .route("/api/public/clubs", get(public::clubs))
         .route("/api/public/club", get(public::club))
+        .route("/api/public/day", get(public::day))
         .route("/api/public/division", get(public::division))
         .route("/api/public/rankings", get(public::rankings))
         .route("/api/public/sheets", get(public::sheets))
@@ -402,7 +405,7 @@ fn head(m: &TeamMatch) -> MatchHead<'_> {
 }
 
 /// "haah-…": the winner of each individual game, ordered by position. None when no game has a winner.
-fn game_winners(d: &tabt::MatchDetails) -> Option<String> {
+pub fn game_winners(d: &tabt::MatchDetails) -> Option<String> {
     if d.results.is_empty() {
         return None;
     }
@@ -437,16 +440,80 @@ async fn club_matches(State(app): State<Arc<App>>, u: User, Query(q): Query<Seas
     Ok(Json(match_list(&app, Some(&u.creds), season, u.club()?).await?).into_response())
 }
 
+#[derive(Deserialize)]
+struct ClubDayQuery {
+    day: String,
+    season: Option<i64>,
+}
+
+/// All data needed to render a club night in one request: stored sheets, full VTTL matches
+/// (with line-ups and game scores), and division standings for the teams playing that day.
+async fn club_day(State(app): State<Arc<App>>, u: User, Query(q): Query<ClubDayQuery>) -> R<Value> {
+    if q.day.len() != 10 {
+        return Err(ApiError::BadRequest("Ongeldige datum".into()));
+    }
+    let season = season_or_current(&app, &u, q.season).await?;
+    let club = u.club()?;
+    let sheets = app.db.sheets_on(club, &q.day)?;
+    let matches = mirror::club_day(&app, Some(&u.creds), season, club, &q.day).await.map_err(ApiError::vttl)?;
+    let mut div_ids: Vec<i64> = matches.iter().map(|mm| mm.m.division_id).filter(|id| *id > 0).collect();
+    div_ids.sort_unstable();
+    div_ids.dedup();
+    let rank_res = futures_util::future::join_all(
+        div_ids.iter().map(|id| mirror::division_ranking(&app, Some(&u.creds), season, *id, false, club)),
+    )
+    .await;
+    let rankings: serde_json::Map<String, Value> =
+        div_ids.iter().zip(rank_res).filter_map(|(id, r)| r.ok().filter(|v| !v.is_empty()).map(|v| (id.to_string(), json!(v)))).collect();
+    let detail_rows: Vec<MatchDetail> = matches.into_iter().map(|mm| MatchDetail { m: mm.m, fetched_at: Some(mm.fetched_at) }).collect();
+    Ok(Json(json!({
+        "season": season,
+        "day": q.day,
+        "sheets": sheets,
+        "matches": detail_rows,
+        "rankings": Value::Object(rankings),
+    })))
+}
+
 /// The season of a club as the client's `MatchList`. Also used without login (public pages).
-pub async fn match_list(app: &App, creds: Option<&Creds>, season: i64, club: &str) -> Result<Value, ApiError> {
-    let (matches, teams, divisions) = tokio::try_join!(
-        app.tabt.club_matches(creds, season, club),
+pub async fn match_list(app: &Arc<App>, creds: Option<&Creds>, season: i64, club: &str) -> Result<Value, ApiError> {
+    let (summaries, teams, divisions) = tokio::try_join!(
+        mirror::club_match_summaries(app, creds, season, club),
         app.tabt.teams(creds, season, club),
         app.tabt.divisions(creds, season)
     )
     .map_err(ApiError::vttl)?;
-    let rows = match_rows(&matches.iter().collect::<Vec<_>>(), &teams, &divisions, club);
+    let rows = match_rows_from_summaries(&summaries, &teams, &divisions, club);
     Ok(json!({ "season": season, "teams": teams, "matches": rows }))
+}
+
+/// Fast path for `match_list`: builds `MatchRow`s from lightweight SQLite summaries without
+/// reading or parsing `details_json`.
+pub fn match_rows_from_summaries(summaries: &[mirror::MatchSummary], teams: &[tabt::Team], divisions: &[tabt::Division], club: &str) -> Value {
+    let levels: HashMap<i64, i64> = divisions.iter().map(|d| (d.id, d.level)).collect();
+    let mut seen = std::collections::HashSet::new();
+    let rows: Vec<MatchRow> = summaries
+        .iter()
+        .filter(|s| seen.insert(s.m.match_id.clone()))
+        .map(|s| {
+            let m = &s.m;
+            let is_home = same_club(&m.home_club, club);
+            let letter = team_letter(if is_home { &m.home_team } else { &m.away_team });
+            let team = teams.iter().find(|t| t.division_id == m.division_id && t.letter == letter);
+            MatchRow {
+                m: head(m),
+                is_home,
+                team_letter: team.map(|t| t.letter.as_str()),
+                division_name: team.map(|t| t.division_name.as_str()),
+                match_type: team.map(|t| t.match_type),
+                match_system: s.match_system,
+                division_level: levels.get(&m.division_id).copied(),
+                games: s.games.clone(),
+                neutral: false,
+            }
+        })
+        .collect();
+    json!(rows)
 }
 
 /// The rows of the match list (the client's `MatchRow`) for matches of a club. Also the
@@ -515,23 +582,21 @@ struct MatchQuery {
 /// answer for a change at VTTL (web/src/lib/sheet/vttl.ts `olderThanUpload`).
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct MatchDetail {
+pub struct MatchDetail {
     #[serde(flatten)]
-    m: TeamMatch,
+    pub m: TeamMatch,
     /// When this data came from VTTL (Unix ms). None when the cache does not tell.
-    fetched_at: Option<i64>,
+    pub fetched_at: Option<i64>,
 }
 
 async fn match_detail(State(app): State<Arc<App>>, u: User, Query(q): Query<MatchQuery>) -> R<MatchDetail> {
     let season = season_or_current(&app, &u, q.season).await?;
     let club = u.club()?;
-    let matches = app.tabt.club_matches(Some(&u.creds), season, club).await.map_err(ApiError::vttl)?;
-    let m = matches
-        .into_iter()
-        .find(|m| m.match_id == q.id)
+    let mm = mirror::one_match(&app, Some(&u.creds), season, club, &q.id)
+        .await
+        .map_err(ApiError::vttl)?
         .ok_or_else(|| ApiError::NotFound(format!("Wedstrijd {} niet gevonden", q.id)))?;
-    let fetched_at = app.tabt.match_fetched_at(season, club, &m);
-    Ok(Json(MatchDetail { m, fetched_at }))
+    Ok(Json(MatchDetail { m: mm.m, fetched_at: Some(mm.fetched_at) }))
 }
 
 #[derive(Deserialize)]

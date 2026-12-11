@@ -23,6 +23,8 @@ pub struct App {
     pub uploads: crate::uploader::Uploads,
     /// Who follows which club now: the VTTL poller asks more often for a club with watchers.
     pub watchers: crate::poller::Watchers,
+    /// In-flight deduplication and cold-fetch coalescing for the SQLite VTTL mirror.
+    pub mirror: crate::mirror::MirrorState,
 }
 
 impl App {
