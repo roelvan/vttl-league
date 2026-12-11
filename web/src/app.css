@@ -1,5 +1,5 @@
 /* Interclub Live. Tokens and components from the design handoff (interclub-live.html).
-   Phone = one column + bottom nav. Desktop (>= 1100px) = match strips above the top bar, then match | aside. */
+   Phone = one column. Desktop (>= 1100px) = match strips above the top bar, then match | aside. */
 @import '@fontsource-variable/geist';
 
 /* ------------------------------------------------------------------ tokens */
@@ -320,7 +320,7 @@ a.ms:focus-visible { outline-offset: -2px; }
 /* ------------------------------------------------------------------ shell */
 .shell {
   display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr);
-  padding: 16px max(16px, env(safe-area-inset-right, 0px)) 104px max(16px, env(safe-area-inset-left, 0px));
+  padding: 16px max(16px, env(safe-area-inset-right, 0px)) calc(32px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
 }
 .view { display: grid; gap: 16px; min-width: 0; align-content: start; }
 /* An open match: a limited width in the centre of a wide screen. */
@@ -420,7 +420,7 @@ button.gbox:hover { background: color-mix(in srgb, var(--fg) 8%, var(--surface-2
 .mt.skel { cursor: default; }
 .sk { display: block; border-radius: 6px; background: var(--line); animation: pulse 1.4s ease-in-out infinite; }
 .sk.head { width: 96px; height: 12px; }
-.sk.row { height: 26px; }
+.sk.row { height: 30px; }
 .mt.dim { opacity: 0.35; }
 .mt.dim:hover { opacity: 0.7; }
 /* A game of the player under the pointer in the Spelers card: won (green) or lost (red). */
@@ -524,10 +524,30 @@ button.rank:hover { color: var(--fg); border-color: var(--faint); }
 .daynav .day::first-letter { text-transform: uppercase; }
 .daynav .day input, .daynav .day select { position: absolute; inset: 0; opacity: 0; cursor: pointer; min-height: 0; }
 .daynav .btn { min-height: 44px; width: 44px; padding: 0; }
+.daynav.skel .day { display: grid; place-items: center; }
+.sk-day { width: 168px; height: 20px; }
 .night-list { display: grid; gap: 10px; }
 .tm { position: relative; container-type: inline-size; display: grid; gap: 10px; padding: 14px 16px; border-radius: var(--r); border: 1px solid var(--line); background: var(--surface); text-decoration: none; color: inherit; }
-.tm:not(.static):hover { border-color: var(--faint); }
+.tm:not(.static):not(.skel):hover { border-color: var(--faint); }
 .tm.static { cursor: not-allowed; }
+.tm.skel { cursor: default; }
+.tm.skel .tm-top:first-child { min-height: 24px; }
+.tm.skel .tm-top:last-child { min-height: 1lh; }
+.tm.skel .tm-mid .tn { min-height: 20px; }
+.tm.skel .tm-mid .ts { min-height: 20px; display: flex; align-items: center; justify-content: flex-end; }
+.sk-text { height: 13px; }
+.chip.sk-chip { width: 68px; height: 24px; padding: 0; border-color: transparent; background: var(--line); animation: pulse 1.4s ease-in-out infinite; }
+.sk-tn { height: 15px; }
+.sk-ts { width: 20px; height: 18px; }
+.mini i.sk-seg { animation: pulse 1.4s ease-in-out infinite; }
+.nl.skel .nl-h { align-items: center; min-height: calc(1lh + 4px); }
+.nl.full.skel .nl-h { min-height: calc(1lh + 6px); }
+.sk-nl-h { height: 10px; }
+.sk-rank { flex: none; width: 30px; height: 26px; border-radius: 7px; }
+.sk-name { height: 14px; }
+.nl.full .sk-name { height: 15px; }
+.sk-wl { width: 28px; height: 14px; }
+.pip.sk-pip { border-color: var(--line); background: var(--line); animation: pulse 1.4s ease-in-out infinite; }
 .tm.current { border-color: var(--sel); }
 /* The link of the card: over the full card, under the player buttons of the line-ups. */
 .tm-open { position: absolute; inset: 0; border-radius: inherit; }
@@ -728,20 +748,6 @@ button.rank:hover { color: var(--fg); border-color: var(--faint); }
 .form-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); }
 .form-grid .wide { grid-column: 1 / -1; }
 
-/* ------------------------------------------------------------------ bottom nav */
-.bottomnav {
-  position: fixed; left: 0; right: 0; bottom: 0; z-index: 25;
-  display: grid; grid-template-columns: repeat(3, 1fr);
-  background: color-mix(in srgb, var(--surface) 94%, transparent); backdrop-filter: blur(12px);
-  border-top: 1px solid var(--line);
-  padding: 6px max(8px, env(safe-area-inset-right, 0px)) calc(6px + env(safe-area-inset-bottom, 0px)) max(8px, env(safe-area-inset-left, 0px));
-}
-.bottomnav.two { grid-template-columns: repeat(2, 1fr); }
-.bottomnav a { display: grid; justify-items: center; gap: 3px; padding: 6px; text-decoration: none; color: var(--muted); font-size: 13px; font-weight: 600; border-radius: 10px; }
-.bottomnav a svg { width: 22px; height: 22px; }
-.bottomnav a[aria-current='page'] { color: var(--fg); }
-.bottomnav a[aria-current='page'] svg { color: var(--home); }
-
 /* ------------------------------------------------------------------ bottom sheet / dialog */
 .sheet {
   /* Native <dialog> (showModal): top layer, focus stays inside, the page behind is inert. */
@@ -876,7 +882,6 @@ pre.mono { white-space: pre-wrap; word-break: break-all; }
   .grab { display: none; }
 }
 @media (min-width: 1100px) {
-  .bottomnav { display: none; }
   .shell { padding-bottom: 32px; align-items: start; }
   .match-grid, .match-main, .match-aside { display: grid; gap: 16px; min-width: 0; }
   .match-aside { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); align-items: start; }
@@ -899,6 +904,10 @@ pre.mono { white-space: pre-wrap; word-break: break-all; }
   .match-aside > :first-child { order: 1; }
   .match-aside > :not(:first-child) { order: 3; }
   .hide-mobile { display: none !important; }
+  /* Phones: the back button is the chevron only, and the two views share the rest of the row. */
+  .match-back { width: 44px; padding: 0; justify-content: center; flex: none; }
+  .match-tabs { flex: 1; min-width: 0; }
+  .match-tabs a { flex: 1; justify-content: center; padding: 0 8px; }
 }
 @media (max-width: 599px) {
   .board-main { grid-template-columns: 1fr 1fr; grid-template-areas: 'score score' 'home away'; row-gap: 12px; align-items: start; }
@@ -916,7 +925,7 @@ pre.mono { white-space: pre-wrap; word-break: break-all; }
   .club-chip { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .seg.live, .chip.live::before, .icon-board path, .mini i.live, .sk { animation: none; }
+  .seg.live, .chip.live::before, .icon-board path, .mini i.live, .mini i.sk-seg, .sk, .sk-chip, .pip.sk-pip { animation: none; }
   .spinner { animation-duration: 2.4s; }
 }
 

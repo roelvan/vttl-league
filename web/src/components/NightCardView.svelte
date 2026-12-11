@@ -17,6 +17,7 @@
     current = false,
     wide = false,
     inDivision = false,
+    loadingLineup = false,
     ranking,
     oninfo,
     onteam,
@@ -27,6 +28,8 @@
     wide?: boolean;
     /** A list of one division: the card shows its day, and the match opens with that list in the sidebar. */
     inDivision?: boolean;
+    /** True while the club night batch load is still in flight: shows a line-up skeleton when expected. */
+    loadingLineup?: boolean;
     /** Opens the player widget next to `at`. */
     oninfo?: (at: HTMLElement, who: Who) => void;
     /** The standings of the division of the match: each team in it gets an info button. */
@@ -155,6 +158,8 @@
   {#if wide && card.lineup}
     <LineupDuels lineup={card.lineup} names={{ home: r.homeTeam, away: r.awayTeam }} {flip}
       oninfo={oninfo ? (at, p, side) => oninfo(at, whoOf(p, side, side === 'home' ? r.homeTeam : r.awayTeam, flip)) : undefined} />
+  {:else if wide && loadingLineup && card.lineupRows > 0}
+    <LineupDuels loading rows={card.lineupRows} names={{ home: r.homeTeam, away: r.awayTeam }} {flip} />
   {/if}
   <div class="tm-top">
     <span>{card.total ? `${card.played} / ${card.total} gespeeld` : r.matchId}</span><span class="spacer"></span><span>{card.tables}</span>

@@ -8,7 +8,7 @@
   import { warmPlayers } from '../lib/players.svelte';
   import Icon from './Icon.svelte';
   import ViewPicker from './ViewPicker.svelte';
-  import { ws } from '../lib/workspace.svelte';
+  import { ws, isClubDayLoading } from '../lib/workspace.svelte';
   import { nightCard, matchesOn, matchDays } from '../lib/night';
   import { navigate } from '../lib/router.svelte';
   import { urls } from '../lib/nav';
@@ -40,6 +40,7 @@
     const e = ws.entries[id];
     return e && !e.draft ? e.view : undefined;
   };
+  const dayLoading = $derived(loaded && isClubDayLoading(day));
   const cards = $derived(matchesOn(rows, day).map((r) => nightCard(r, stored(r.matchId), wide ? ws.entries[r.matchId]?.view : undefined)));
 
   /** The standings of the divisions of the club: populated by the batch club-night response and WS pushes. */
@@ -103,9 +104,9 @@
 <PlayerPopover bind:this={info} />
 <TeamPopover bind:this={teamInfo} />
 
-<div class="night-list" style="--n: {Math.max(shown.length, 1)}">
+<div class="night-list" style="--n: {Math.max(shown.length, 1)}" aria-busy={dayLoading && shown.some((c) => !c.lineup && c.lineupRows > 0)}>
   {#each shown as c (c.row.matchId)}
-    <NightCardView card={c} {wide} oninfo={(at, who) => info?.show(at, who)}
+    <NightCardView card={c} {wide} loadingLineup={dayLoading} oninfo={(at, who) => info?.show(at, who)}
       ranking={rankings[c.row.divisionId]} onteam={(at, t) => teamInfo?.show(at, t, c.row, rankings[c.row.divisionId]?.length ?? 0)} />
   {:else}
     <div class="card empty">

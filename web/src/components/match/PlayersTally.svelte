@@ -8,6 +8,7 @@
   let {
     sheet,
     view,
+    loading = false,
     pinned = $bindable(null),
     onhover,
     oninfo,
@@ -15,6 +16,8 @@
   }: {
     sheet: Sheet;
     view: LiveView;
+    /** The line-up still loads: skeleton rows of the same size as the real ones. */
+    loading?: boolean;
     /** Preview one row's games while the pointer or the focus is on it; null when it leaves. */
     onhover?: (r: LineRow | null) => void;
     /** Key of the row that a click keeps on: only its games show in the match order. */
@@ -31,6 +34,6 @@
 <section class="card" aria-label="Spelers">
   <div class="card-h"><h2>Spelers</h2></div>
   <div class="card-b nl-box">
-    <LineupDuels lineup={rows} names={{ home: sheet.home.name, away: sheet.away.name }} {flip} full bind:pinned onfocusrow={onhover} {oninfo} />
+    <LineupDuels lineup={rows} names={{ home: sheet.home.name, away: sheet.away.name }} {flip} full {loading} bind:pinned onfocusrow={onhover} {oninfo} />
   </div>
 </section>

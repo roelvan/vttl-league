@@ -147,6 +147,8 @@ class Workspace {
   live = $state(false);
   /** Matches that still wait for the server and VTTL (a match that is new on this device). */
   loading = $state<Record<string, boolean>>({});
+  /** Club days ("scope|YYYY-MM-DD") whose batch load has completed in this session. */
+  daysLoaded = $state<Record<string, boolean>>({});
 
   /** The records of the club on screen. Read-only: the functions of this module write. */
   get entries(): Record<string, Entry> {
@@ -428,10 +430,19 @@ export async function loadClubDay(day: string, rows: MatchRow[], season: number,
     } catch (e) {
       if (!(e instanceof OfflineError)) throw e;
     }
-  })().finally(() => clubDayInflight.delete(key));
+  })().finally(() => {
+    clubDayInflight.delete(key);
+    ws.daysLoaded[key] = true;
+  });
 
   clubDayInflight.set(key, run);
   return run;
+}
+
+/** True while the club night for `day` has not finished its batch load yet in this session. */
+export function isClubDayLoading(day: string): boolean {
+  const key = ctx().key;
+  return key !== NONE && !ws.daysLoaded[`${key}|${day}`];
 }
 
 /**

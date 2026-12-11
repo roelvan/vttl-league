@@ -11,16 +11,22 @@
     names,
     flip = false,
     full = false,
+    loading = false,
+    rows: skeletonRows = 0,
     pinned = $bindable(null),
     onfocusrow,
     oninfo,
   }: {
-    lineup: Record<Side, LineRow[]>;
-    names: Record<Side, string>;
+    lineup?: Record<Side, LineRow[]>;
+    names?: Record<Side, string>;
     /** The own club plays away: the away team comes first, in the home colour. */
     flip?: boolean;
     /** The match page: full names and a dot per game. */
     full?: boolean;
+    /** The line-up still loads: rows of the same size as the real ones, without content. */
+    loading?: boolean;
+    /** Number of rows per side while loading (defaults to lineup[side].length). */
+    rows?: number;
     /** The row under the pointer or with the keyboard focus; null when it leaves. */
     onfocusrow?: (r: LineRow | null) => void;
     /** Key of the row that a tap or a click keeps on. */
@@ -29,10 +35,12 @@
     oninfo?: (at: HTMLElement, p: Person, side: Side) => void;
   } = $props();
 
+  const NAME_WIDTHS = [68, 56, 74, 62];
+
   /** Key of the row under the pointer or with the keyboard focus. */
   let hovered = $state<string | null>(null);
 
-  const rows = $derived([...lineup.home, ...lineup.away]);
+  const rows = $derived(lineup ? [...lineup.home, ...lineup.away] : []);
   const active = $derived(rows.find((r) => r.key === (hovered ?? pinned)) ?? null);
   const sides = $derived<Side[]>(flip ? ['away', 'home'] : ['home', 'away']);
 
@@ -60,11 +68,36 @@
 
 <svelte:window onkeydown={(e) => e.key === 'Escape' && (pinned = null)} />
 
+{#if loading}
+  <div class="nl skel" class:full aria-hidden="true">
+    {#each sides as side, si (side)}
+      {@const count = skeletonRows || lineup?.[side]?.length || 0}
+      <div class="nl-col">
+        <div class="nl-h">
+          {#if names?.[side]}
+            <span class="n">{names[side]}</span><span>W/V</span>
+          {:else}
+            <span class="sk sk-nl-h" style="width: {si === 0 ? '62%' : '54%'}"></span>
+            <span class="sk sk-nl-h" style="width: 24px"></span>
+          {/if}
+        </div>
+        {#each { length: count } as _, i (i)}
+          <div class="nl-row skel">
+            <span class="sk sk-rank"></span>
+            <span class="n"><span class="sk sk-name" style="width: {NAME_WIDTHS[(i + si * 2) % NAME_WIDTHS.length]}%"></span></span>
+            {#if full}<span class="pips">{#each { length: lineup?.[side]?.[i]?.pips.length || 4 } as _, k (k)}<i class="pip sk-pip"></i>{/each}</span>{/if}
+            <span class="wl"><span class="sk sk-wl"></span></span>
+          </div>
+        {/each}
+      </div>
+    {/each}
+  </div>
+{:else if lineup}
 <div class="nl" class:full class:has-active={!!active}>
   {#each sides as side (side)}
     {@const cls = tone(side === 'home' ? 'h' : 'a', flip)}
     <div class="nl-col">
-      <div class="nl-h"><span class="n">{names[side]}</span><span>W/V</span></div>
+      <div class="nl-h"><span class="n">{names?.[side] ?? ''}</span><span>W/V</span></div>
       {#each lineup[side] as r (r.key)}
         {@const duel = active && active !== r ? (active.vs[r.key] ?? null) : null}
         <!-- The row is not a button: the info button is in it. The pick button lies over the row. -->
@@ -123,3 +156,4 @@
     </div>
   {/each}
 </div>
+{/if}

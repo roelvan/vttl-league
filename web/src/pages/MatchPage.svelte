@@ -209,7 +209,7 @@
     </div>
 
     <div class="match-aside">
-      <PlayersTally {sheet} {view} {flip} bind:pinned onhover={(r) => (hovered = r?.key ?? null)} oninfo={showInfo} />
+      <PlayersTally {sheet} {view} {flip} loading={pending} bind:pinned onhover={(r) => (hovered = r?.key ?? null)} oninfo={showInfo} />
       <MatchAwards {sheet} {view} {flip} pinnedId={awardPinned?.id ?? null} onpick={pickAward} onhover={(a) => (awardHovered = a)} oninfo={showInfo} />
       <MatchDetails {sheet} {view} onaction={canPrint ? onaction : undefined} canUpload={editable} division={row?.divisionName ?? ''} />
       {#if editable}

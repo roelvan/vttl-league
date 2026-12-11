@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { divisionCode, nightCard, placeClass, standingOf, teamCode } from './night';
+import { divisionCode, gameCountForSystem, lineupRowCount, nightCard, placeClass, standingOf, teamCode } from './night';
 import type { MatchRow, RankingEntry } from './types';
 
 const entry = (position: number, team: string, teamClub: string): RankingEntry => ({
@@ -131,5 +131,34 @@ describe('divisionCode', () => {
   it('keeps the first part of a name without "Afdeling"', () => {
     expect(divisionCode('Super - Nationaal - Heren')).toBe('Super');
     expect(divisionCode('')).toBe('');
+  });
+});
+
+describe('lineupRowCount and lineupRows', () => {
+  it('counts the active single and double slots per match system', () => {
+    expect(lineupRowCount(2)).toBe(4); // Interclub Heren (4 singles)
+    expect(lineupRowCount(4)).toBe(4); // Interclub Dames (3 singles + 1 double)
+    expect(lineupRowCount(6)).toBe(3); // Jeugd (2 singles + 1 double)
+    expect(lineupRowCount(8)).toBe(3); // Super (3 base singles; optional sub excluded)
+    expect(lineupRowCount(9)).toBe(3); // Beker van Vlaanderen (3 singles)
+    expect(lineupRowCount(-2)).toBe(3); // Beker van de AFTT (2 singles + 1 double)
+    expect(lineupRowCount(999)).toBe(0);
+    expect(lineupRowCount(null)).toBe(0);
+  });
+
+  it('returns game count for known match systems', () => {
+    expect(gameCountForSystem(2)).toBe(16);
+    expect(gameCountForSystem(4)).toBe(10);
+    expect(gameCountForSystem(6)).toBe(5);
+    expect(gameCountForSystem(null)).toBe(0);
+  });
+
+  it('sets lineupRows only for played or live non-forfeit matches', () => {
+    expect(nightCard(row({ score: '10-6', isValidated: true }), undefined).lineupRows).toBe(4);
+    expect(nightCard(row({ score: '3-2', matchType: 6, matchSystem: 6 }), undefined).lineupRows).toBe(3);
+    expect(nightCard(row({ score: '' }), undefined).lineupRows).toBe(0);
+    expect(nightCard(row({ score: '16-0 ff', isAwayForfeited: true }), undefined).lineupRows).toBe(0);
+    expect(nightCard(row({ isBye: true }), undefined).lineupRows).toBe(0);
+    expect(nightCard(row({ score: '0-0 (af)', isAwayWithdrawn: true }), undefined).lineupRows).toBe(0);
   });
 });

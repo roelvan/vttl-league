@@ -6,9 +6,21 @@ import { liveView, lineup, type LineRow, type TableView } from './live';
 import { byTeam } from './format';
 import { SYSTEMS } from './sheet/systems';
 
+export function gameCountForSystem(sysId: number | null | undefined): number {
+  return sysId != null ? (SYSTEMS[sysId]?.games.length ?? 0) : 0;
+}
+
+/** Expected number of rows per team in LineupDuels for this match system (0 when unknown). */
+export function lineupRowCount(sysId: number | null | undefined): number {
+  const sys = sysId != null ? SYSTEMS[sysId] : undefined;
+  if (!sys) return 0;
+  const used = new Set<number>();
+  for (const g of sys.games) for (const s of g.home) used.add(s);
+  return sys.slots.filter((s, i) => s.kind !== 'sub' && used.has(i)).length;
+}
+
 function gameCount(row: MatchRow) {
-  const id = row.matchType ?? row.matchSystem;
-  return id != null ? (SYSTEMS[id]?.games.length ?? 0) : 0;
+  return gameCountForSystem(row.matchType ?? row.matchSystem);
 }
 
 /** "Afdeling 1 - Prov. West-Vl. - Heren" -> "Afdeling 1 · Heren" */
@@ -75,6 +87,8 @@ export interface NightCard {
   boxes: number;
   /** The players of the two teams with their games; null when no player is known. */
   lineup: { home: LineRow[]; away: LineRow[] } | null;
+  /** Expected rows per side in LineupDuels when the match has results (for the loading skeleton). */
+  lineupRows: number;
 }
 
 function parseScore(s: string): [number, number] | null {
@@ -119,6 +133,7 @@ export function nightCard(row: MatchRow, sheet: Sheet | undefined, known: Sheet 
       live: [],
       boxes: 0,
       lineup: null,
+      lineupRows: 0,
     };
   }
   let homeScore: number | null = null;
@@ -195,7 +210,11 @@ export function nightCard(row: MatchRow, sheet: Sheet | undefined, known: Sheet 
   const ours = row.isHome ? homeScore : awayScore;
   const theirs = row.isHome ? awayScore : homeScore;
   const outcome = !neutral && state === 'final' && ours !== null && theirs !== null ? (ours > theirs ? 'won' : ours < theirs ? 'lost' : 'draw') : null;
-  return { row, division, isHome: row.isHome, neutral, homeScore, awayScore, segments, played, total, state, forfeit, tables, outcome, live, boxes, lineup: forfeit ? null : lineupOf(known) };
+  const lineupData = forfeit ? null : lineupOf(known);
+  const expectsLineup = !forfeit && (state === 'final' || state === 'live');
+  const sysId = known?.matchSystemId ?? sheet?.matchSystemId ?? row.matchType ?? row.matchSystem;
+  const lineupRows = expectsLineup ? (lineupRowCount(sysId) || (played >= 10 ? 4 : played > 0 ? 3 : 0)) : 0;
+  return { row, division, isHome: row.isHome, neutral, homeScore, awayScore, segments, played, total, state, forfeit, tables, outcome, live, boxes, lineup: lineupData, lineupRows };
 }
 
 /**
