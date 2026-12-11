@@ -75,6 +75,13 @@
   });
 
   const go = (d: string | undefined) => d && navigate(urls.day(d));
+  /** The match days of the list, each with its week. The day on screen is always in it, also without matches. */
+  const dayOptions = $derived(
+    (days.includes(day) ? days : [...days, day].sort()).map((d) => {
+      const w = rows.find((r) => r.date === d && r.week)?.week;
+      return { day: d, label: `${shortDate(d)}${w ? ` · week ${w}` : ''}` };
+    }),
+  );
 </script>
 
 <div class="night-head">
@@ -83,7 +90,9 @@
     <button class="btn ghost" type="button" onclick={() => go(prev)} disabled={!prev} aria-label="Vorige speeldag"><Icon name="left" /></button>
     <label class="day">
       {shortDate(day)}{week ? ` · week ${week}` : ''}
-      <input type="date" value={day} onchange={(e) => go(e.currentTarget.value)} aria-label="Kies een datum" />
+      <select value={day} onchange={(e) => go(e.currentTarget.value)} aria-label="Kies een speeldag">
+        {#each dayOptions as o (o.day)}<option value={o.day}>{o.label}</option>{/each}
+      </select>
     </label>
     <button class="btn ghost" type="button" onclick={() => go(next)} disabled={!next} aria-label="Volgende speeldag"><Icon name="right" /></button>
   </div>
