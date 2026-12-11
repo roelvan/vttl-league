@@ -860,13 +860,13 @@ export function matchAwards(sheet: Sheet, view: LiveView): MatchAwardsData | nul
     });
   }
 
-  // 8. Marathonsessie (deep deuce set >= 14-12)
+  // 8. Marathonset (deep deuce set >= 14-12)
   if (marathonSetBest) {
     const m = marathonSetBest;
     highlights.push({
       id: 'marathon-set',
       icon: 'activity',
-      title: 'Marathonsessie',
+      title: 'Marathonset',
       winner: whoText(m.game[m.side].people),
       detail: `${m.winPts}–${m.losePts} in set ${m.setNo} tegen ${m.opp}`,
       side: m.side,

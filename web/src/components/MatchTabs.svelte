@@ -26,7 +26,7 @@
 </script>
 
 <div class="match-nav hide-mobile">
-  <a class="btn ghost" href={back} onclick={link}><Icon name="left" />Overzicht</a>
+  <a class="match-back" href={back} onclick={link}><Icon name="left" size={18} />Overzicht</a>
   {#if tabs}
     <nav class="match-tabs" aria-label="Wedstrijd">
       <a href={urls.match(matchId, viaDivision)} onclick={link} aria-current={section === 'match' ? 'page' : undefined}>Wedstrijd</a>

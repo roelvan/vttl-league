@@ -196,6 +196,15 @@ details.banner > .errors { margin: 8px 0 0; padding-left: 34px; }
 :root[data-theme='light'] .vttl-logo.on-dark { display: none !important; }
 /* The overview button at the left, the two views of the match at the right. */
 .match-nav { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: -4px; }
+.match-back {
+  display: inline-flex; align-items: center; gap: 6px; height: 44px; padding: 0 16px 0 10px;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--surface);
+  color: var(--fg); font-weight: 600; text-decoration: none;
+  transition: background-color 0.12s, border-color 0.12s;
+}
+.match-back svg { color: var(--muted); flex: none; }
+.match-back:hover { background: var(--surface-2); border-color: var(--faint); }
+.match-back:hover svg { color: var(--fg); }
 .match-tabs { display: flex; gap: 4px; padding: 3px; height: 44px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .match-tabs a { display: flex; align-items: center; text-decoration: none; color: var(--muted); font-weight: 600; padding: 0 16px; border-radius: 8px; }
 .match-tabs a[aria-current='page'] { color: var(--fg); background: var(--surface-2); }

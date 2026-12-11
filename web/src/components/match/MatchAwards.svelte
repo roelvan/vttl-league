@@ -133,7 +133,7 @@
         <div class="aw-pts">
           <div class="aw-pts-row">
             <span class="aw-pts-v {clsOf(leftSide)} num">{leftPts}</span>
-            <span class="aw-pts-l">Punten totaal</span>
+            <span class="aw-pts-l">Puntentotaal</span>
             <span class="aw-pts-v {clsOf(rightSide)} num">{rightPts}</span>
           </div>
           <div class="aw-pts-bar" aria-hidden="true">

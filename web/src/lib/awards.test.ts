@@ -162,7 +162,7 @@ describe('matchAwards', () => {
     expect(byId.bagel.detail).toContain('11–0');
 
     expect(byId['marathon-set']).toMatchObject({
-      title: 'Marathonsessie',
+      title: 'Marathonset',
       winner: 'Wout Lemahieu',
       games: [1],
     });
