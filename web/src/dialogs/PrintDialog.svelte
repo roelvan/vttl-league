@@ -43,7 +43,7 @@
     </label>
   {/if}
   {#if what === 'sheet'}
-    <label class="field">Blad
+    <label class="field">Layout
       <select bind:value={sheetLayout}>
         {#each SHEET_LAYOUTS as [v, l] (v)}<option value={v}>{l}</option>{/each}
       </select>
