@@ -74,7 +74,7 @@
     {#if session.me && !publicClub()}<span class="sync-state {sync}" title={syncText} role="img" aria-label={syncText}>
         {#if sync === 'busy'}<span class="spinner"></span>{:else if sync === 'ok'}<Icon name="check" size={16} />{:else if sync !== 'idle'}<Icon name="warn" size={16} />{/if}
       </span>{/if}
-    {#if !session.me && !session.loading}<a class="chip-btn" href={loginHref} onclick={link}><Icon name="user" size={16} />Aanmelden</a>{/if}
+    {#if !session.me && !session.loading}<a class="btn ghost icon-btn" href={loginHref} onclick={link} aria-label="Aanmelden" title="Aanmelden"><Icon name="user" /></a>{/if}
     <button class="btn ghost icon-btn" type="button" onclick={toggleTheme} aria-label="Wissel licht of donker">
       <Icon name={settings.theme === 'dark' ? 'sun' : 'moon'} />
     </button>
