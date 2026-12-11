@@ -2,46 +2,44 @@
 
 import { api } from './api';
 import { todayIso } from './format';
+import { idbGet, idbPrune, idbSet } from './idb';
 import { isWithdrawn } from './night';
 import { onServerEvent, watchDivision } from './workspace.svelte';
 import type { DivisionView, RankingEntry } from './types';
 
 /** Live/unvalidated weeks refresh at most once per minute (fallback alongside WebSocket push). */
 const REFRESH_MS = 60_000;
+const DIV_PREFIX = 'div:';
+const MAX_KEPT_DIVS = 80;
 
-/** The answers of this session, so a week seen before shows at once. */
-const kept = new Map<string, DivisionView>();
-
-// The last answers also stay on the device, so a week shows at once after a reload too.
-// One item per answer: a new answer each minute then writes one week, not all of them.
-const INDEX = 'vl.div';
-const KEEP = 20;
-const item = (key: string) => `${INDEX}.${key}`;
-
-function keptView(key: string): DivisionView | null {
-  let v = kept.get(key);
-  if (!v) {
-    try {
-      const text = localStorage.getItem(item(key));
-      if (text) {
-        v = JSON.parse(text) as DivisionView;
-        kept.set(key, v);
-      }
-    } catch {}
-  }
-  return v ?? null;
+interface CachedDiv {
+  view: DivisionView;
+  etag: string | null;
 }
 
-function keep(key: string, v: DivisionView) {
-  kept.set(key, v);
+/** The answers of this session, so a week seen before shows at once (0 ms). */
+const kept = new Map<string, CachedDiv>();
+
+// Free any legacy localStorage `vl.div*` entries so localStorage stays lean for offline scoring.
+let cleanedLegacy = false;
+function cleanLegacyLocalStorage() {
+  if (cleanedLegacy || typeof localStorage === 'undefined') return;
+  cleanedLegacy = true;
   try {
-    // The index has the keys, last used first. The answers past the limit go.
-    const keys: string[] = JSON.parse(localStorage.getItem(INDEX) ?? '[]');
-    const next = [key, ...keys.filter((k) => k !== key)];
-    for (const k of next.splice(KEEP)) localStorage.removeItem(item(k));
-    localStorage.setItem(item(key), JSON.stringify(v));
-    localStorage.setItem(INDEX, JSON.stringify(next));
+    const raw = localStorage.getItem('vl.div');
+    if (raw) {
+      for (const k of JSON.parse(raw) as string[]) localStorage.removeItem(`vl.div.${k}`);
+      localStorage.removeItem('vl.div');
+    }
   } catch {}
+}
+
+const idbKey = (key: string) => `${DIV_PREFIX}${key}`;
+
+function keep(key: string, view: DivisionView, etag: string | null) {
+  const entry: CachedDiv = { view, etag };
+  kept.set(key, entry);
+  void idbSet(idbKey(key), entry).then(() => idbPrune(DIV_PREFIX, MAX_KEPT_DIVS));
 }
 
 function yesterdayIso(): string {
@@ -71,14 +69,17 @@ export function shouldPollDivision(v: DivisionView | null): boolean {
 }
 
 /**
- * Follows a division week. `on` gets the kept answer at once (or null; also after a reload), then
- * syncs once from the server (fast SQLite mirror). Only live/unvalidated weeks keep a 60 s timer;
- * background server changes for any week (including validated past weeks) arrive over WebSocket.
+ * Follows a division week. `on` gets the cached copy at once (memory 0 ms, else IndexedDB ~1 ms
+ * after a reload), then validates against the server using `If-None-Match` (`304 Not Modified`
+ * costs 0 bytes and skips re-rendering). Only live/unvalidated weeks keep a 60 s timer + WS watch.
  * Returns the function that stops it.
  */
 export function followDivision(club: string, division: number, week: string | null, on: (view: DivisionView | null, error: string) => void) {
+  cleanLegacyLocalStorage();
   const key = (wk: string | null) => `${club}|${division}|${wk ?? ''}`;
-  let current = keptView(key(week));
+  const mem = kept.get(key(week));
+  let current: DivisionView | null = mem?.view ?? null;
+  let currentEtag: string | null = mem?.etag ?? null;
   on(current, '');
   let stop = false;
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -96,12 +97,17 @@ export function followDivision(club: string, division: number, week: string | nu
   const load = async () => {
     if (document.hidden) return;
     try {
-      const v = await api.publicDivision(club, division, week);
+      const res = await api.publicDivisionConditional(club, division, week, currentEtag);
       if (stop) return;
-      current = v;
-      keep(key(v.week), v);
-      if (week !== v.week) keep(key(week), v);
-      on(v, '');
+      if (res.notModified) {
+        syncTimer();
+        return;
+      }
+      current = res.data;
+      currentEtag = res.etag;
+      keep(key(res.data.week), res.data, res.etag);
+      if (week !== res.data.week) keep(key(week), res.data, res.etag);
+      on(res.data, '');
       syncTimer();
     } catch (e) {
       if (!stop && !current) on(null, e instanceof Error ? e.message : 'Laden mislukt');
@@ -117,8 +123,10 @@ export function followDivision(club: string, division: number, week: string | nu
     if (stop) return;
     if (msg.type === 'ranking' && msg.divisionId === division && Array.isArray(msg.ranking) && current) {
       current = { ...current, ranking: msg.ranking as RankingEntry[] };
-      keep(key(current.week), current);
-      if (week !== current.week) keep(key(week), current);
+      // Ranking changed via WS push: invalidate ETag so the next load sees the full state cleanly.
+      currentEtag = null;
+      keep(key(current.week), current, null);
+      if (week !== current.week) keep(key(week), current, null);
       on(current, '');
     } else if (msg.type === 'division' && msg.divisionId === division) {
       const activeWeek = current?.week ?? week;
@@ -126,8 +134,24 @@ export function followDivision(club: string, division: number, week: string | nu
     }
   });
 
-  load();
-  syncTimer();
+  // Hydrate from IndexedDB first after a hard refresh so we send If-None-Match and paint immediately.
+  if (!current) {
+    idbGet<CachedDiv>(idbKey(key(week))).then((cached) => {
+      if (stop) return;
+      if (cached && !current) {
+        current = cached.view;
+        currentEtag = cached.etag;
+        kept.set(key(week), cached);
+        on(current, '');
+        syncTimer();
+      }
+      load();
+    });
+  } else {
+    load();
+    syncTimer();
+  }
+
   document.addEventListener('visibilitychange', onVisible);
   return () => {
     stop = true;

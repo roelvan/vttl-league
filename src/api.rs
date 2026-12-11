@@ -10,12 +10,13 @@ use crate::public;
 use crate::sheets;
 use crate::tabt::{self, Creds, TeamMatch};
 use axum::extract::{Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -67,6 +68,34 @@ impl IntoResponse for ApiError {
 }
 
 type R<T> = Result<Json<T>, ApiError>;
+
+/// Builds a JSON response with a quoted `ETag` (SHA-256 of the body). When the request's
+/// `If-None-Match` header matches, replies with `304 Not Modified` and an empty body.
+pub fn json_etag(headers: &HeaderMap, value: &Value) -> Response {
+    let body = serde_json::to_string(value).unwrap_or_else(|_| "{}".into());
+    let digest = Sha256::digest(body.as_bytes());
+    let tag: String = digest[..16].iter().map(|b| format!("{b:02x}")).collect();
+    let etag = format!("\"{tag}\"");
+    if etag_matches(headers, &etag) {
+        let mut res = StatusCode::NOT_MODIFIED.into_response();
+        if let Ok(v) = HeaderValue::from_str(&etag) {
+            res.headers_mut().insert(header::ETAG, v);
+        }
+        return res;
+    }
+    let mut res = ([(header::CONTENT_TYPE, HeaderValue::from_static("application/json"))], body).into_response();
+    if let Ok(v) = HeaderValue::from_str(&etag) {
+        res.headers_mut().insert(header::ETAG, v);
+    }
+    res
+}
+
+fn etag_matches(headers: &HeaderMap, etag: &str) -> bool {
+    let Some(raw) = headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()) else {
+        return false;
+    };
+    raw.split(',').map(str::trim).any(|cand| cand == "*" || cand == etag || cand.strip_prefix("W/") == Some(etag))
+}
 
 // ---------------------------------------------------------------- router
 
@@ -435,9 +464,9 @@ fn team_letter(team_name: &str) -> &str {
     team_name.rsplit(' ').next().unwrap_or("")
 }
 
-async fn club_matches(State(app): State<Arc<App>>, u: User, Query(q): Query<SeasonQuery>) -> Result<Response, ApiError> {
+async fn club_matches(State(app): State<Arc<App>>, u: User, headers: HeaderMap, Query(q): Query<SeasonQuery>) -> Result<Response, ApiError> {
     let season = season_or_current(&app, &u, q.season).await?;
-    Ok(Json(match_list(&app, Some(&u.creds), season, u.club()?).await?).into_response())
+    Ok(json_etag(&headers, &match_list(&app, Some(&u.creds), season, u.club()?).await?))
 }
 
 #[derive(Deserialize)]
@@ -448,7 +477,7 @@ struct ClubDayQuery {
 
 /// All data needed to render a club night in one request: stored sheets, full VTTL matches
 /// (with line-ups and game scores), and division standings for the teams playing that day.
-async fn club_day(State(app): State<Arc<App>>, u: User, Query(q): Query<ClubDayQuery>) -> R<Value> {
+async fn club_day(State(app): State<Arc<App>>, u: User, headers: HeaderMap, Query(q): Query<ClubDayQuery>) -> Result<Response, ApiError> {
     if q.day.len() != 10 {
         return Err(ApiError::BadRequest("Ongeldige datum".into()));
     }
@@ -466,13 +495,14 @@ async fn club_day(State(app): State<Arc<App>>, u: User, Query(q): Query<ClubDayQ
     let rankings: serde_json::Map<String, Value> =
         div_ids.iter().zip(rank_res).filter_map(|(id, r)| r.ok().filter(|v| !v.is_empty()).map(|v| (id.to_string(), json!(v)))).collect();
     let detail_rows: Vec<MatchDetail> = matches.into_iter().map(|mm| MatchDetail { m: mm.m, fetched_at: Some(mm.fetched_at) }).collect();
-    Ok(Json(json!({
+    let body = json!({
         "season": season,
         "day": q.day,
         "sheets": sheets,
         "matches": detail_rows,
         "rankings": Value::Object(rankings),
-    })))
+    });
+    Ok(json_etag(&headers, &body))
 }
 
 /// The season of a club as the client's `MatchList`. Also used without login (public pages).
@@ -696,5 +726,25 @@ mod tests {
         assert!(same_club("Vl-B234", "VLB234"));
         assert!(!same_club("WVL154", "WVL129"));
         assert_eq!(team_letter("Zonnebeke A"), "A");
+    }
+
+    #[test]
+    fn etag_returns_304_when_unchanged() {
+        let v = json!({ "a": 1, "b": "ok" });
+        let res = json_etag(&HeaderMap::new(), &v);
+        assert_eq!(res.status(), StatusCode::OK);
+        let etag = res.headers().get(header::ETAG).unwrap().to_str().unwrap().to_string();
+
+        let mut h = HeaderMap::new();
+        h.insert(header::IF_NONE_MATCH, HeaderValue::from_str(&etag).unwrap());
+        let res304 = json_etag(&h, &v);
+        assert_eq!(res304.status(), StatusCode::NOT_MODIFIED);
+
+        let mut weak = HeaderMap::new();
+        weak.insert(header::IF_NONE_MATCH, HeaderValue::from_str(&format!("W/{etag}")).unwrap());
+        assert_eq!(json_etag(&weak, &v).status(), StatusCode::NOT_MODIFIED);
+
+        let res200 = json_etag(&h, &json!({ "a": 2, "b": "ok" }));
+        assert_eq!(res200.status(), StatusCode::OK);
     }
 }

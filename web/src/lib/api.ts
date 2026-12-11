@@ -97,6 +97,48 @@ export function onUnauthorized(f: () => void) {
   unauthorized = f;
 }
 
+export type ConditionalResult<T> = { notModified: true } | { notModified: false; data: T; etag: string | null };
+
+async function requestConditional<T>(path: string, etag?: string | null): Promise<ConditionalResult<T>> {
+  const headers: Record<string, string> = { accept: 'application/json' };
+  if (etag) headers['if-none-match'] = etag;
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      method: 'GET',
+      redirect: 'manual',
+      credentials: 'same-origin',
+      headers,
+    });
+  } catch {
+    report(false, 'network');
+    throw new OfflineError('network');
+  }
+  if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400 && res.status !== 304)) {
+    report(false, 'portal');
+    throw new OfflineError('portal');
+  }
+  if (res.status === 304) {
+    // Only trust a 304 from our own server (guard against a captive portal proxy).
+    if (res.headers.get('x-vl-app') !== '1') {
+      report(false, 'portal');
+      throw new OfflineError('portal');
+    }
+    report(true);
+    return { notModified: true };
+  }
+  const type = res.headers.get('content-type') ?? '';
+  if (!type.includes('application/json')) {
+    report(false, res.ok ? 'portal' : 'network');
+    throw new OfflineError(res.ok ? 'portal' : 'network');
+  }
+  report(true);
+  const data = await res.json();
+  if (res.status === 401) unauthorized();
+  if (!res.ok) throw new ApiError(res.status, data.error ?? 'error', data.message ?? res.statusText);
+  return { notModified: false, data: data as T, etag: res.headers.get('etag') };
+}
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response;
   try {
@@ -148,6 +190,8 @@ export const api = {
   clubMatches: (season?: number) => request<MatchList>('GET', `/api/club/matches${q(season)}`),
   clubDay: (day: string, season?: number) =>
     request<ClubDayView>('GET', `/api/club/day?day=${encodeURIComponent(day)}${season ? `&season=${season}` : ''}`),
+  clubDayConditional: (day: string, season?: number, etag?: string | null) =>
+    requestConditional<ClubDayView>(`/api/club/day?day=${encodeURIComponent(day)}${season ? `&season=${season}` : ''}`, etag),
   match: (matchId: string, season?: number) =>
     request<TeamMatch>('GET', `/api/match?id=${encodeURIComponent(matchId)}${season ? `&season=${season}` : ''}`),
   members: (category: number, club?: string, season?: number) => {
@@ -177,11 +221,18 @@ export const api = {
   publicClub: (club: string) => request<MatchList & { club: Club | null }>('GET', `/api/public/club?club=${encodeURIComponent(club)}`),
   publicDay: (club: string, day: string) =>
     request<ClubDayView>('GET', `/api/public/day?club=${encodeURIComponent(club)}&day=${encodeURIComponent(day)}`),
+  publicDayConditional: (club: string, day: string, etag?: string | null) =>
+    requestConditional<ClubDayView>(`/api/public/day?club=${encodeURIComponent(club)}&day=${encodeURIComponent(day)}`, etag),
   /** The standings of the divisions of the teams of a club, by division id. */
   publicRankings: (club: string) => request<Record<string, RankingEntry[]>>('GET', `/api/public/rankings?club=${encodeURIComponent(club)}`),
   /** A division seen from a club; without `week`, the week in progress. */
   publicDivision: (club: string, id: number, week?: string | null) =>
     request<DivisionView>('GET', `/api/public/division?club=${encodeURIComponent(club)}&id=${id}${week ? `&week=${encodeURIComponent(week)}` : ''}`),
+  publicDivisionConditional: (club: string, id: number, week?: string | null, etag?: string | null) =>
+    requestConditional<DivisionView>(
+      `/api/public/division?club=${encodeURIComponent(club)}&id=${id}${week ? `&week=${encodeURIComponent(week)}` : ''}`,
+      etag,
+    ),
   publicSheets: (club: string, day: string) =>
     request<StoredSheet[]>('GET', `/api/public/sheets?club=${encodeURIComponent(club)}&day=${encodeURIComponent(day)}`),
   publicSheet: (club: string, id: string) => request<StoredSheet>('GET', `/api/public/sheet?club=${encodeURIComponent(club)}&id=${encodeURIComponent(id)}`),

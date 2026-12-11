@@ -2,6 +2,7 @@
 // working (and validating) when the hall WiFi drops.
 
 import { api } from './api';
+import { idbGet, idbSet } from './idb';
 import type { Club, MatchList, MatchRow, Member, PlayerCategory, RankingEntry, TeamMatch } from './types';
 import { menCategory } from './sheet/create';
 
@@ -21,15 +22,43 @@ function save(key: string, v: unknown) {
 
 export const data = $state({
   categories: load<PlayerCategory[]>('vl.cats') ?? [],
-  clubs: load<Club[]>('vl.clubs') ?? [],
+  clubs: [] as Club[],
   matches: load<MatchList>('vl.matches.current') ?? null,
   /** Match lists of other clubs (public pages), by club id. The last one is kept on the device. */
   publicMatches: {} as Record<string, PublicList>,
   /** Standings by club id, then by division id: the place of a team in the club night cards. */
   rankings: {} as Record<string, Record<string, RankingEntry[]>>,
-  /** "club|category" -> strength list */
-  members: load<Record<string, Member[]>>('vl.members') ?? {},
+  /** "club|category" -> strength list (persisted in IndexedDB, not localStorage). */
+  members: {} as Record<string, Member[]>,
 });
+
+// Hydrate large read-only reference lists from IndexedDB (migrating any legacy localStorage copies
+// so localStorage stays small and reliable for offline score saving).
+(function hydrateReferenceIdb() {
+  const legacyClubs = load<Club[]>('vl.clubs');
+  if (legacyClubs?.length) {
+    data.clubs = legacyClubs;
+    void idbSet('ref:clubs', legacyClubs).then(() => {
+      try { localStorage.removeItem('vl.clubs'); } catch {}
+    });
+  } else {
+    void idbGet<Club[]>('ref:clubs').then((c) => {
+      if (c?.length && !data.clubs.length) data.clubs = c;
+    });
+  }
+
+  const legacyMembers = load<Record<string, Member[]>>('vl.members');
+  if (legacyMembers && Object.keys(legacyMembers).length) {
+    data.members = { ...legacyMembers, ...data.members };
+    void idbSet('ref:members', $state.snapshot(data.members)).then(() => {
+      try { localStorage.removeItem('vl.members'); } catch {}
+    });
+  } else {
+    void idbGet<Record<string, Member[]>>('ref:members').then((m) => {
+      if (m) data.members = { ...m, ...data.members };
+    });
+  }
+})();
 
 type PublicList = MatchList & { club: Club | null };
 
@@ -56,7 +85,7 @@ export function loadCategories() {
 export function loadClubs() {
   return once('clubs', async () => {
     data.clubs = await api.clubs();
-    save('vl.clubs', data.clubs);
+    void idbSet('ref:clubs', $state.snapshot(data.clubs));
     return data.clubs;
   });
 }
@@ -203,7 +232,7 @@ export function loadMembers(club: string, category: number, force = false) {
     const m = await api.members(category, club);
     data.members[key] = m;
     membersFetchedAt.set(key, Date.now());
-    save('vl.members', $state.snapshot(data.members));
+    void idbSet('ref:members', $state.snapshot(data.members));
     return m;
   });
 }

@@ -12,7 +12,8 @@
 // ignores a batch it has already applied. Ops only "set" a value, so applying one twice is
 // harmless; the last write wins per field.
 
-import { api, ApiError, OfflineError, type StoredSheet, type UploadOutcome } from './api';
+import { api, ApiError, OfflineError, type ClubDayView, type StoredSheet, type UploadOutcome } from './api';
+import { idbGet, idbPrune, idbSet } from './idb';
 import { applyOps, setAt, type Op } from './sheet/ops';
 import type { Sheet } from './sheet/types';
 import { getSystem } from './sheet/systems';
@@ -351,11 +352,48 @@ function behindVttl(row: MatchRow, e: Entry) {
 }
 
 const clubDayInflight = new Map<string, Promise<void>>();
+const DAY_PREFIX = 'day:';
+const MAX_KEPT_DAYS = 60;
+
+interface CachedDay {
+  view: ClubDayView;
+  etag: string | null;
+}
+const keptDays = new Map<string, CachedDay>();
+
+async function hydrateClubDay(res: ClubDayView, rows: MatchRow[], season: number, c: Ctx) {
+  const club = c.pub ?? session.me?.account.club ?? '';
+  if (club && res.rankings) mergeRankings(club, res.rankings);
+  for (const s of res.sheets) addStored(s, c);
+
+  if (!data.categories.length) await loadCategories().catch(() => {});
+  const entries = bucket(c);
+  const rowById = new Map(rows.map((r) => [r.matchId, r]));
+  const useSeason = res.season || season;
+
+  for (const m of res.matches) {
+    syncMatchRow(c.pub, m);
+    const row = rowById.get(m.matchId);
+    if (!row || row.isBye || isWithdrawn(row) || row.isHomeForfeited || row.isAwayForfeited || !m.details) continue;
+    if (!entries[m.matchId]) {
+      try {
+        const doc = fromVttl(row, useSeason, data.categories);
+        if (!entries[m.matchId]) {
+          entries[m.matchId] = { base: doc, rev: 0, view: structuredClone(doc), pending: [], needsCreate: false, draft: true };
+        }
+      } catch {
+        continue; // unknown match system
+      }
+    }
+    applyVttlMatch(m.matchId, m, c);
+  }
+  persist();
+}
 
 /**
- * Loads an entire club night in a single round-trip: stored sheets, full VTTL matches (with
- * line-ups and game scores) and division standings for all teams playing on `day`.
- * Replaces the old N+1 `loadDay` + `preloadDay` waterfall and never blocks on strength lists.
+ * Loads an entire club night in a single round-trip: hydrates immediately from memory/IndexedDB
+ * (0-2 ms after a refresh), then validates with `If-None-Match` (`304 Not Modified` transfers
+ * 0 bytes and skips re-hydration when nothing changed).
  */
 export async function loadClubDay(day: string, rows: MatchRow[], season: number, c: Ctx = ctx()) {
   const days = shownDays.get(c.key) ?? new Set<string>();
@@ -370,33 +408,23 @@ export async function loadClubDay(day: string, rows: MatchRow[], season: number,
 
   const run = (async () => {
     try {
-      const res = await (c.pub ? api.publicDay(c.pub, day) : api.clubDay(day, season));
-      const club = c.pub ?? session.me?.account.club ?? '';
-      if (club && res.rankings) mergeRankings(club, res.rankings);
-      for (const s of res.sheets) addStored(s, c);
-
-      if (!data.categories.length) await loadCategories().catch(() => {});
-      const entries = bucket(c);
-      const rowById = new Map(rows.map((r) => [r.matchId, r]));
-      const useSeason = res.season || season;
-
-      for (const m of res.matches) {
-        syncMatchRow(c.pub, m);
-        const row = rowById.get(m.matchId);
-        if (!row || row.isBye || isWithdrawn(row) || row.isHomeForfeited || row.isAwayForfeited || !m.details) continue;
-        if (!entries[m.matchId]) {
-          try {
-            const doc = fromVttl(row, useSeason, data.categories);
-            if (!entries[m.matchId]) {
-              entries[m.matchId] = { base: doc, rev: 0, view: structuredClone(doc), pending: [], needsCreate: false, draft: true };
-            }
-          } catch {
-            continue; // unknown match system
-          }
-        }
-        applyVttlMatch(m.matchId, m, c);
+      // 1. Hydrate immediately from memory or IndexedDB before touching the network.
+      let cached = keptDays.get(key);
+      if (!cached) {
+        cached = await idbGet<CachedDay>(`${DAY_PREFIX}${key}`);
+        if (cached) keptDays.set(key, cached);
       }
-      persist();
+      if (cached) {
+        await hydrateClubDay(cached.view, rows, season, c);
+      }
+
+      // 2. Validate against the server with If-None-Match (304 = 0 bytes, 0 re-render).
+      const res = await (c.pub ? api.publicDayConditional(c.pub, day, cached?.etag) : api.clubDayConditional(day, season, cached?.etag));
+      if (res.notModified) return;
+      const next: CachedDay = { view: res.data, etag: res.etag };
+      keptDays.set(key, next);
+      void idbSet(`${DAY_PREFIX}${key}`, next).then(() => idbPrune(DAY_PREFIX, MAX_KEPT_DAYS));
+      await hydrateClubDay(res.data, rows, season, c);
     } catch (e) {
       if (!(e instanceof OfflineError)) throw e;
     }

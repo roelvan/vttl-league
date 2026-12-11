@@ -4,7 +4,7 @@
 //! VTTL data is read without credentials; the TabT cache is shared, so spectators mostly hit
 //! the cache that the club's own users fill.
 
-use crate::api::{ApiError, MatchDetail, division_rows, match_list, same_club};
+use crate::api::{ApiError, MatchDetail, division_rows, json_etag, match_list, same_club};
 use crate::app::App;
 use crate::boards::{BoardState, Device};
 use crate::mirror;
@@ -13,6 +13,7 @@ use crate::tabt::TeamMatch;
 use axum::Json;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Query, State};
+use axum::http::HeaderMap;
 use axum::response::Response;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -102,18 +103,18 @@ fn club_line(c: &crate::tabt::Club) -> Value {
     json!({ "id": c.id, "name": c.name, "longName": c.long_name, "categoryName": c.category_name })
 }
 
-pub async fn club(State(app): State<Arc<App>>, Query(q): Query<ClubQuery>) -> Result<Json<Value>, ApiError> {
+pub async fn club(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Query<ClubQuery>) -> Result<Response, ApiError> {
     let club = &known_club(&app, &q.club).await?;
     let season = app.tabt.current_season(None).await.map_err(|e| ApiError::Vttl(e.to_string()))?;
     let (info, list) = tokio::join!(app.tabt.club(None, season, club), match_list(&app, None, season, club));
     let mut list = list?;
     list["club"] = json!(info.ok().flatten());
-    Ok(Json(list))
+    Ok(json_etag(&headers, &list))
 }
 
 /// Public batch club-night endpoint: scrubbed stored sheets, full VTTL matches for that day,
 /// and division standings for the teams playing that day, in one response.
-pub async fn day(State(app): State<Arc<App>>, Query(q): Query<DayQuery>) -> Result<Json<Value>, ApiError> {
+pub async fn day(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Query<DayQuery>) -> Result<Response, ApiError> {
     if q.day.len() != 10 {
         return Err(ApiError::BadRequest("Ongeldige datum".into()));
     }
@@ -129,13 +130,14 @@ pub async fn day(State(app): State<Arc<App>>, Query(q): Query<DayQuery>) -> Resu
     let rankings: serde_json::Map<String, Value> =
         div_ids.iter().zip(rank_res).filter_map(|(id, r)| r.ok().filter(|v| !v.is_empty()).map(|v| (id.to_string(), json!(v)))).collect();
     let detail_rows: Vec<MatchDetail> = matches.into_iter().map(|mm| MatchDetail { m: mm.m, fetched_at: Some(mm.fetched_at) }).collect();
-    Ok(Json(json!({
+    let body = json!({
         "season": season,
         "day": q.day,
         "sheets": sheets,
         "matches": detail_rows,
         "rankings": Value::Object(rankings),
-    })))
+    });
+    Ok(json_etag(&headers, &body))
 }
 
 #[derive(Deserialize)]
@@ -147,7 +149,7 @@ pub struct DivisionQuery {
 
 /// A division for the division page: the standings, the weeks, and the matches of one week
 /// with their details. Without `week` (or with an unknown one): the week in progress.
-pub async fn division(State(app): State<Arc<App>>, Query(q): Query<DivisionQuery>) -> Result<Json<Value>, ApiError> {
+pub async fn division(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Query<DivisionQuery>) -> Result<Response, ApiError> {
     let club = club_id(&q.club)?;
     let vttl = |e: anyhow::Error| ApiError::Vttl(e.to_string());
     let season = app.tabt.current_season(None).await.map_err(vttl)?;
@@ -186,7 +188,7 @@ pub async fn division(State(app): State<Arc<App>>, Query(q): Query<DivisionQuery
         mirror::division_week(&app, None, season, q.id, &week, club).await.map_err(vttl)?
     };
     let matches: Vec<TeamMatch> = mirror_matches.into_iter().map(|mm| mm.m).collect();
-    Ok(Json(json!({
+    let body = json!({
         "season": season,
         "division": division,
         "week": week,
@@ -195,7 +197,8 @@ pub async fn division(State(app): State<Arc<App>>, Query(q): Query<DivisionQuery
         "ranking": ranking.unwrap_or_default(),
         "rows": division_rows(&matches, division, club),
         "matches": matches,
-    })))
+    });
+    Ok(json_etag(&headers, &body))
 }
 
 /// The standings of the divisions of the teams of a club, by division id: the place of a team
