@@ -4,6 +4,7 @@
   import { link } from '../lib/router.svelte';
   import { urls } from '../lib/nav';
   import { isPublic } from '../lib/viewer.svelte';
+  import { ownLetter } from '../lib/format';
 
   /** One row of tiny match cards, home team first. */
   let {
@@ -14,6 +15,7 @@
     currentId,
     label,
     viaDivision = false,
+    letters = false,
   }: {
     cards: NightCard[];
     /** No cards yet: empty cards of the same size keep the place. */
@@ -27,6 +29,8 @@
     label: string;
     /** The cards are of a division: the match that a card opens goes back to that division. */
     viaDivision?: boolean;
+    /** The club night: each card starts with the letter of the own team in a rounded square. */
+    letters?: boolean;
   } = $props();
 
   const outcomeText = { won: 'gewonnen', lost: 'verloren', draw: 'gelijk' } as const;
@@ -46,6 +50,7 @@
       const status = c.forfeit ? `forfait${c.outcome ? `, ${outcomeText[c.outcome]}` : ''}` : c.state === 'live' ? 'bezig' : c.outcome ? outcomeText[c.outcome] : done ? 'einde' : bye ? 'vrij' : c.state === 'withdrawn' ? 'algemeen forfait' : r.time;
       return {
         id: r.matchId,
+        letter: letters && !c.neutral ? ownLetter({ ...r, isHome: c.isHome }) : '',
         live: c.state === 'live',
         // The status line at the bottom of the card. A match of two other clubs has no outcome.
         outcome: c.state === 'live' ? null : c.outcome,
@@ -102,6 +107,7 @@
 </script>
 
 {#snippet body(m: (typeof items)[number])}
+  {#if m.letter}<span class="ms-letter" aria-hidden="true">{m.letter}</span>{/if}
   <span class="ms-col"><span class:own={m.ownHome}>{m.home}</span><span class:own={m.ownAway}>{m.away}</span></span>
   {#if m.scores}
     <span class="ms-col ms-score"><span class:lo={m.homeLost}>{m.h}</span><span class:lo={m.awayLost}>{m.a}</span></span>

@@ -116,6 +116,6 @@
   {#if mode === 'division'}
     <MatchStrip {lead} viaDivision cards={division} loading={!view && !failed} message={failed ? 'De afdeling laden is mislukt.' : ''} {currentId} label="{divisionName}{week ? `, week ${week}` : ''}" />
   {:else}
-    <MatchStrip {lead} cards={night} loading={!loaded} {currentId} label="Clubavond van {longDate(day)}" />
+    <MatchStrip {lead} letters cards={night} loading={!loaded} {currentId} label="Clubavond van {longDate(day)}" />
   {/if}
 </div>

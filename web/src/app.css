@@ -291,6 +291,16 @@ a.ms:focus-visible { outline-offset: -2px; }
 /* An empty cell while the matches load: a dim block in the place of the text. */
 .ms.sk { width: 86px; padding: 14px 10px; border-radius: 0; background: var(--chrome-line) content-box; }
 .ms-col { display: grid; gap: 6px; min-width: 0; }
+/* The club night: the letter of the own team in a rounded square, before the names. */
+.ms-letter {
+  flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 7px;
+  background: color-mix(in srgb, var(--fg) 10%, transparent); font-size: 18px; line-height: 1; font-weight: 700; color: var(--muted);
+}
+/* The square takes the colour of the status line. A draw and a match without a result stay dim. */
+.ms.won .ms-letter { background: color-mix(in srgb, var(--win) 22%, transparent); color: var(--win); }
+.ms.lost .ms-letter { background: color-mix(in srgb, var(--lost) 22%, transparent); color: var(--lost); }
+.ms.live .ms-letter { background: color-mix(in srgb, var(--live) 22%, transparent); color: var(--live); }
+.ms-letter + .ms-col { margin-right: auto; }
 .ms-score, .ms-note { flex: none; }
 /* The score always has the space of two digits: a cell does not become wider when a score goes from 9 to 10. */
 .ms-score { min-width: 2ch; }
