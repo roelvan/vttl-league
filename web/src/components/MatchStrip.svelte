@@ -20,7 +20,7 @@
     loading?: boolean;
     /** In the place of the cards: why there are none. */
     message?: string;
-    /** Before the cards, and it scrolls with them: the switch of the list. */
+    /** Before the cells, and it scrolls with them: the button that changes the list. */
     lead?: Snippet;
     currentId: string | null;
     /** The list of the cards, for screen readers: the club night or the division. */
@@ -47,7 +47,8 @@
       return {
         id: r.matchId,
         live: c.state === 'live',
-        won: c.outcome === 'won',
+        // The status line at the bottom of the card. A match of two other clubs has no outcome.
+        outcome: c.state === 'live' ? null : c.outcome,
         neutral: c.neutral,
         // A match of two other clubs opens on the pages of the home club: that club has the live data.
         href: bye || !opens(c, isPublic()) ? '' : c.neutral ? urls.matchAt(r.homeClub, r.matchId, viaDivision) : urls.match(r.matchId, viaDivision),
@@ -101,7 +102,6 @@
 </script>
 
 {#snippet body(m: (typeof items)[number])}
-  <i class="ms-dot"></i>
   <span class="ms-col"><span class:own={m.ownHome}>{m.home}</span><span class:own={m.ownAway}>{m.away}</span></span>
   {#if m.scores}
     <span class="ms-col ms-score"><span class:lo={m.homeLost}>{m.h}</span><span class:lo={m.awayLost}>{m.a}</span></span>
@@ -112,15 +112,17 @@
 
 <nav class="strip" class:more-left={more.left} class:more-right={more.right} onscroll={measure} aria-busy={loading} aria-label={label} bind:this={nav}>
   {@render lead?.()}
+  <div class="ms-row">
   {#each items as m (m.id)}
     {@const current = m.id === currentId}
     {#if m.href}
-      <a class="ms" class:live={m.live} class:won={m.won} class:soon={m.soon} class:neutral={m.neutral} class:current href={m.href} onclick={link} aria-current={current ? 'page' : undefined} aria-label={m.label} title={m.label}>{@render body(m)}</a>
+      <a class="ms" class:live={m.live} class:won={m.outcome === 'won'} class:lost={m.outcome === 'lost'} class:draw={m.outcome === 'draw'} class:soon={m.soon} class:neutral={m.neutral} class:current href={m.href} onclick={link} aria-current={current ? 'page' : undefined} aria-label={m.label} title={m.label}>{@render body(m)}</a>
     {:else}
-      <div class="ms" class:live={m.live} class:won={m.won} class:soon={m.soon} class:neutral={m.neutral} class:current title={m.label}>{@render body(m)}</div>
+      <div class="ms" class:live={m.live} class:won={m.outcome === 'won'} class:lost={m.outcome === 'lost'} class:draw={m.outcome === 'draw'} class:soon={m.soon} class:neutral={m.neutral} class:current title={m.label}>{@render body(m)}</div>
     {/if}
   {:else}
     {#if loading}{#each { length: 6 } as _, i (i)}<div class="ms sk" aria-hidden="true"></div>{/each}
     {:else if message}<p class="strip-msg">{message}</p>{/if}
   {/each}
+  </div>
 </nav>

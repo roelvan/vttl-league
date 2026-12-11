@@ -31,12 +31,18 @@
   --sel: #eef3fb; /* edge of the selected card */
   --live: #e879f9;
   --danger: #ff6b6b;
+  --lost: #f5333f; /* status line of a lost match: more saturated than --danger, which is for text */
   --win: #34d399;
   --warn: #ff8a3d;
   --btn-bg: #eef3fb;
   --btn-fg: #0a1020;
   --on-accent: #0a1020; /* text on --win / --warn / --live / --danger */
   --shadow: 0 1px 0 rgba(255, 255, 255, 0.035) inset, 0 10px 30px rgba(2, 6, 18, 0.35);
+  /* The match strip: a solid bar that is not the page and not a card. --chrome-sel fills its open match. */
+  --chrome: #050914;
+  --chrome-line: #1b2640;
+  --chrome-sel: #19243b;
+  --chrome-shadow: 0 10px 24px rgba(1, 3, 10, 0.55);
   --font: 'Geist Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
   --r: 14px;
   --r-sm: 9px;
@@ -54,9 +60,10 @@
   --away-ink: #0d1730; --on-away: #0d1730;
   /* Selected card / row: a calm blue-grey edge, not the near-black --fg. */
   --sel: #7c89a3;
-  --live: #a21caf; --danger: #b91c1c; --win: #047857; --warn: #c2410c;
+  --live: #a21caf; --danger: #b91c1c; --lost: #dc2626; --win: #047857; --warn: #c2410c;
   --btn-bg: #0d1730; --btn-fg: #ffffff; --on-accent: #ffffff;
   --shadow: 0 1px 2px rgba(13, 23, 48, 0.05), 0 8px 24px rgba(13, 23, 48, 0.06);
+  --chrome: #dfe5ef; --chrome-line: #c9d2e0; --chrome-sel: #ffffff; --chrome-shadow: 0 8px 18px rgba(13, 23, 48, 0.12);
   color-scheme: light;
 }
 
@@ -71,6 +78,7 @@ body {
   overflow-x: hidden;
 }
 body::before { content: ''; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 30; background: var(--bg); }
+body:has(.strips)::before { background: var(--chrome); }
 [hidden] { display: none !important; }
 button, input, select, textarea { font: inherit; color: inherit; }
 a { color: inherit; }
@@ -221,23 +229,24 @@ details.banner > .errors { margin: 8px 0 0; padding-left: 34px; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* ------------------------------------------------------------------ match strip */
-/* Above the top bar of an open match: one row of tiny match cards, one per match. A switch
-   picks the list: the club night or the division. The padding of the strip also holds the
-   status dot, which sits 4px outside its card. */
+/* Above the top bar of an open match: one row of match cells, one per match. A switch
+   picks the list: the club night or the division. The strip is a score bar, not a row of cards:
+   flat cells with hairlines on a solid bar, so it does not look like the match cards below it. */
 /* The strip stays at the top of the screen; the top bar below it then scrolls away. */
 .strips {
   position: sticky; top: env(safe-area-inset-top, 0px); z-index: 21; margin-top: env(safe-area-inset-top, 0px);
-  background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(10px);
-  border-bottom: 1px solid var(--line);
+  display: flex; padding: 0 env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px);
+  background: var(--chrome); border-bottom: 1px solid var(--chrome-line); transition: box-shadow 0.2s;
 }
+/* The shadow only shows while content is below the strip. */
+.strips.scrolled { box-shadow: var(--chrome-shadow); }
 .strips + .topbar { position: relative; top: auto; }
 .strip {
-  position: relative; display: flex; align-items: center; gap: 8px; min-height: 64px;
+  position: relative; display: flex; align-items: stretch; flex: 1; min-width: 0; min-height: 52px;
   overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none;
-  padding: 8px max(16px, env(safe-area-inset-right, 0px)) 8px max(16px, env(safe-area-inset-left, 0px));
 }
 .strip::-webkit-scrollbar { display: none; }
-/* More cards at a side: the cards fade out there. No fade at a side that is at its end. */
+/* More cells at a side: the cells fade out there. No fade at a side that is at its end. */
 .strip {
   --fade-left: 0px; --fade-right: 0px;
   -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--fade-left), #000 calc(100% - var(--fade-right)), transparent);
@@ -245,23 +254,41 @@ details.banner > .errors { margin: 8px 0 0; padding-left: 34px; }
 }
 .strip.more-left { --fade-left: 40px; }
 .strip.more-right { --fade-right: 40px; }
-.strip-msg { margin: 0; font-size: 13px; color: var(--muted); }
-/* The two choices, one above the other: as high as a card. It scrolls with the cards. */
-.strip-switch { display: grid; flex: none; height: 48px; border: 1px solid var(--line); border-radius: var(--r-sm); overflow: hidden; }
-.strip-switch button { border: 0; padding: 0 10px; background: transparent; font: 600 12px/1 var(--font); color: var(--muted); cursor: pointer; }
-.strip-switch button[aria-pressed='true'] { background: var(--surface-2); color: var(--fg); }
-.strip-switch button:focus-visible { outline-offset: -2px; }
-/* An empty card while the matches load: the same size as a card. */
-.ms.sk { border-color: transparent; }
+.strip-msg { align-self: center; margin: 0 16px; font-size: 13px; color: var(--muted); }
+/* The first cell, and it scrolls with the other cells: the name of the list on screen. One tap changes the list. */
+.strip-swap {
+  display: flex; align-items: center; gap: 6px; flex: none; padding: 0 12px;
+  border: 0; border-right: 1px solid var(--chrome-line); background: transparent;
+  font: 600 13px/1 var(--font); color: var(--fg); white-space: nowrap; cursor: pointer; transition: background-color 0.12s;
+}
+.strip-swap svg { flex: none; color: var(--muted); }
+.strip-swap:hover { background: color-mix(in srgb, var(--chrome-sel) 50%, transparent); }
+.strip-swap:hover svg { color: var(--fg); }
+.strip-swap:focus-visible { outline-offset: -2px; }
+/* All cells have one width: that of the cell with the widest names and score. No cell has spare space
+   then, and no name is cut. */
+.ms-row { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; flex: none; }
 .ms {
-  position: relative; display: flex; align-items: center; gap: 10px; flex: none; justify-content: space-between; width: 104px; min-height: 48px; padding: 6px 10px;
-  border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface);
+  position: relative; display: flex; align-items: center; gap: 10px; justify-content: space-between; padding: 6px 10px;
+  border-right: 1px solid var(--chrome-line);
   font: 500 13px/1 var(--font); color: var(--muted); text-decoration: none; white-space: nowrap;
 }
-a.ms:hover { border-color: var(--faint); }
-.ms.current { border-color: var(--sel); box-shadow: inset 0 0 0 1px var(--sel); }
+a.ms { transition: background-color 0.12s; }
+a.ms:hover { background: color-mix(in srgb, var(--chrome-sel) 50%, transparent); }
+a.ms:focus-visible { outline-offset: -2px; }
+/* The open match: a filled cell. The line at the bottom of a cell is its status only. */
+.ms.current, a.ms.current:hover { background: var(--chrome-sel); }
+/* The status line: live, or the result of the own team. A match that did not start has no line. */
+.ms.live { box-shadow: inset 0 -2px 0 var(--live); }
+.ms.won { box-shadow: inset 0 -2px 0 var(--win); }
+.ms.lost { box-shadow: inset 0 -2px 0 var(--lost); }
+.ms.draw { box-shadow: inset 0 -2px 0 var(--muted); }
+/* An empty cell while the matches load: a dim block in the place of the text. */
+.ms.sk { width: 86px; padding: 14px 10px; border-radius: 0; background: var(--chrome-line) content-box; }
 .ms-col { display: grid; gap: 6px; min-width: 0; }
 .ms-score, .ms-note { flex: none; }
+/* The score always has the space of two digits: a cell does not become wider when a score goes from 9 to 10. */
+.ms-score { min-width: 2ch; }
 .ms-col > span { overflow: hidden; text-overflow: ellipsis; }
 .ms .own { font-weight: 700; color: var(--fg); }
 /* Two other clubs: no own team, thus both names are bright. */
@@ -271,12 +298,7 @@ a.ms:hover { border-color: var(--faint); }
 .ms.soon .ms-score { font-weight: 500; }
 .ms-score { text-align: right; font-weight: 700; color: var(--fg); font-variant-numeric: tabular-nums; }
 .ms-score .lo { font-weight: 500; color: var(--muted); }
-.ms.live .ms-score { color: var(--live); }
 .ms-note { font-size: 12px; font-weight: 600; }
-/* Magenta = live, green = the own club won. No dot: lost, draw or not started. */
-.ms-dot { display: none; position: absolute; top: -4px; right: -4px; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--bg); }
-.ms.live .ms-dot { display: block; background: var(--live); animation: pulse 1.4s infinite; }
-.ms.won .ms-dot { display: block; background: var(--win); }
 
 /* menu popover */
 .menu-wrap { position: relative; }
@@ -894,7 +916,7 @@ pre.mono { white-space: pre-wrap; word-break: break-all; }
   .club-chip { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .seg.live, .chip.live::before, .icon-board path, .mini i.live, .sk, .ms-dot { animation: none; }
+  .seg.live, .chip.live::before, .icon-board path, .mini i.live, .sk { animation: none; }
   .spinner { animation-duration: 2.4s; }
 }
 

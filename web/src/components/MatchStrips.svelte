@@ -2,8 +2,9 @@
   // Above the top bar of an open match: one row of tiny match cards. A switch picks the list:
   // the teams of the club night, or all matches of the division of the open match in its week.
   import MatchStrip from './MatchStrip.svelte';
+  import Icon from './Icon.svelte';
   import { ws, loadDay } from '../lib/workspace.svelte';
-  import { nightCard, matchesOn, shortDivision } from '../lib/night';
+  import { nightCard, matchesOn, shortDivision, divisionCode } from '../lib/night';
   import { followDivision } from '../lib/division';
   import { viewClub } from '../lib/viewer.svelte';
   import { longDate } from '../lib/format';
@@ -86,20 +87,32 @@
       // A match of the club: the stored record is the live truth.
       .map((r) => nightCard(r, r.neutral ? undefined : stored(r.matchId))),
   );
+  /** On the button of the list: "Afd. 5C". A name without a number shows as it is: "Super". */
+  const divisionShort = $derived.by(() => {
+    const code = divisionCode(view?.division.name ?? row?.divisionName ?? '');
+    return /^\d/.test(code) ? `Afd. ${code}` : code || 'Afdeling';
+  });
+
+  // The page is scrolled: content is below the strip, and the strip then gets its shadow.
+  let scrollY = $state(0);
+
   const divisionName = $derived(shortDivision(view?.division.name ?? row?.divisionName ?? '') || 'Afdeling');
 </script>
 
+<!-- Always there with an open match, with empty cards while a list loads: the page below never moves. -->
+<!-- The name of the list on screen. One tap changes to the other list. It scrolls with the cells. -->
 {#snippet lead()}
   {#if divisionId}
-    <div class="strip-switch" role="group" aria-label="Kies de lijst van wedstrijden">
-      <button type="button" aria-pressed={mode === 'club'} onclick={() => pick('club')} title="De ploegen van de clubavond">Club</button>
-      <button type="button" aria-pressed={mode === 'division'} onclick={() => pick('division')} title="Alle wedstrijden van {divisionName}">Afdeling</button>
-    </div>
+    {@const other = mode === 'club' ? `alle wedstrijden van ${divisionName}` : 'de ploegen van de clubavond'}
+    <button type="button" class="strip-swap" onclick={() => pick(mode === 'club' ? 'division' : 'club')} aria-label="{mode === 'club' ? 'Club' : divisionName}. Toon {other}" title="Toon {other}">
+      <span>{mode === 'club' ? 'Club' : divisionShort}</span><Icon name="swap" size={14} />
+    </button>
   {/if}
 {/snippet}
 
-<!-- Always there with an open match, with empty cards while a list loads: the page below never moves. -->
-<div class="strips">
+<svelte:window bind:scrollY />
+
+<div class="strips" class:scrolled={scrollY > 0}>
   {#if mode === 'division'}
     <MatchStrip {lead} viaDivision cards={division} loading={!view && !failed} message={failed ? 'De afdeling laden is mislukt.' : ''} {currentId} label="{divisionName}{week ? `, week ${week}` : ''}" />
   {:else}

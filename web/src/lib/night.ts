@@ -17,6 +17,11 @@ export function shortDivision(name: string) {
   return p.length > 2 ? `${p[0]} · ${p.at(-1)}` : p.join(' · ');
 }
 
+/** "Afdeling 5C - Prov. West-Vl. - Heren" -> "5C". A name without "Afdeling" keeps its first part: "Super". */
+export function divisionCode(name: string) {
+  return (name.split(' - ')[0] ?? '').trim().replace(/^afdeling\s+/i, '');
+}
+
 /** The line of a team in the standings of its division: the same club and the same team letter. */
 export function standingOf(ranking: RankingEntry[] | undefined, club: string, team: string): RankingEntry | undefined {
   if (!ranking) return undefined;

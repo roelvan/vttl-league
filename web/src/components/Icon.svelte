@@ -1,6 +1,7 @@
 <script lang="ts" module>
   // Every icon comes from Lucide (https://lucide.dev). Do not draw icons by hand: pick a Lucide icon and map it here.
   import Activity from '@lucide/svelte/icons/activity';
+  import ArrowLeftRight from '@lucide/svelte/icons/arrow-left-right';
   import ArrowUp from '@lucide/svelte/icons/arrow-up';
   import Bolt from '@lucide/svelte/icons/bolt';
   import ChartColumn from '@lucide/svelte/icons/chart-column';
@@ -87,6 +88,7 @@
     columns: LayoutGrid,
     trophy: Trophy,
     up: ArrowUp,
+    swap: ArrowLeftRight,
     club: Flag,
     search: Search,
     activity: Activity,

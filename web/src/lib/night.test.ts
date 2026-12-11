@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { nightCard, placeClass, standingOf, teamCode } from './night';
+import { divisionCode, nightCard, placeClass, standingOf, teamCode } from './night';
 import type { MatchRow, RankingEntry } from './types';
 
 const entry = (position: number, team: string, teamClub: string): RankingEntry => ({
@@ -120,5 +120,16 @@ describe('teamCode', () => {
   it('works without a team letter', () => {
     expect(teamCode('Ieper')).toBe('IEP');
     expect(teamCode('')).toBe('');
+  });
+});
+
+describe('divisionCode', () => {
+  it('keeps the number and the letter of the division only', () => {
+    expect(divisionCode('Afdeling 5C - Prov. West-Vl. - Heren')).toBe('5C');
+    expect(divisionCode('Afdeling 1 - Prov. West-Vl. - Heren')).toBe('1');
+  });
+  it('keeps the first part of a name without "Afdeling"', () => {
+    expect(divisionCode('Super - Nationaal - Heren')).toBe('Super');
+    expect(divisionCode('')).toBe('');
   });
 });
