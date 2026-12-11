@@ -21,7 +21,7 @@
   import { matchIdFromSlug, clubPath, urls, VIA_DIVISION, type MenuAction } from '../lib/nav';
   import { data, loadCategories, loadClubs, loadMatches, loadPublicMatches } from '../lib/data.svelte';
   import { viewer, publicClub } from '../lib/viewer.svelte';
-  import { ws, connect, scheduleFlush, ensureMatch, preloadDay, setCurrent, onServerEvent } from '../lib/workspace.svelte';
+  import { ws, connect, scheduleFlush, ensureMatch, loadClubDay, setCurrent, onServerEvent } from '../lib/workspace.svelte';
   import { matchesOn } from '../lib/night';
   import { onBoardMessage, loadDevices } from '../lib/boards.svelte';
   import { session } from '../lib/session.svelte';
@@ -115,12 +115,12 @@
     });
   });
 
-  // The played matches of the day shown come onto the device in the background.
+  // Load the club night (stored sheets, full VTTL lineups & standings) in one batch request.
   $effect(() => {
-    if (!list) return;
+    if (m.section !== 'night' || !list) return;
     const today = matchesOn(rows, day);
     const season = list.season;
-    untrack(() => preloadDay(today, season));
+    untrack(() => loadClubDay(day, today, season).catch(() => {}));
   });
 
   $effect(() => {

@@ -93,6 +93,25 @@ export function loadRankings(club: string) {
   });
 }
 
+/** Merges standings for one or more divisions of a club (from a batch day response or WS push). */
+export function mergeRankings(club: string, byDiv: Record<string, RankingEntry[]>) {
+  if (!club) return;
+  const cur = data.rankings[club];
+  if (!cur) {
+    data.rankings[club] = { ...byDiv };
+    return;
+  }
+  for (const [id, list] of Object.entries(byDiv)) cur[id] = list;
+}
+
+/** Updates one division's standings in place (from a WebSocket `"ranking"` push). */
+export function mergeRanking(club: string, divisionId: number, ranking: RankingEntry[]) {
+  if (!club) return;
+  const cur = data.rankings[club];
+  if (!cur) data.rankings[club] = { [String(divisionId)]: ranking };
+  else cur[String(divisionId)] = ranking;
+}
+
 /**
  * New VTTL data from the server (the "vttl" push): replaces the rows of the changed matches.
  * `club` = the public club on screen, or null for the own club.
@@ -172,11 +191,18 @@ export function syncMatchRow(club: string | null, m: TeamMatch) {
 
 export const memberKey = (club: string, category: number) => `${club.replace('-', '').toUpperCase()}|${category}`;
 
-export function loadMembers(club: string, category: number) {
+const membersFetchedAt = new Map<string, number>();
+const MEMBERS_FRESH_MS = 30 * 60_000;
+
+export function loadMembers(club: string, category: number, force = false) {
   const key = memberKey(club, category);
+  const existing = data.members[key];
+  const at = membersFetchedAt.get(key) ?? 0;
+  if (!force && existing && Date.now() - at < MEMBERS_FRESH_MS) return Promise.resolve(existing);
   return once(`members.${key}`, async () => {
     const m = await api.members(category, club);
     data.members[key] = m;
+    membersFetchedAt.set(key, Date.now());
     save('vl.members', $state.snapshot(data.members));
     return m;
   });

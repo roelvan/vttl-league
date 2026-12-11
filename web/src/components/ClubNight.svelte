@@ -3,12 +3,12 @@
   import NightCardView from './NightCardView.svelte';
   import PlayerPopover from './match/PlayerPopover.svelte';
   import TeamPopover from './TeamPopover.svelte';
-  import { data, loadRankings } from '../lib/data.svelte';
+  import { data } from '../lib/data.svelte';
   import { viewClub } from '../lib/viewer.svelte';
   import { warmPlayers } from '../lib/players.svelte';
   import Icon from './Icon.svelte';
   import ViewPicker from './ViewPicker.svelte';
-  import { ws, loadDay } from '../lib/workspace.svelte';
+  import { ws } from '../lib/workspace.svelte';
   import { nightCard, matchesOn, matchDays } from '../lib/night';
   import { navigate } from '../lib/router.svelte';
   import { urls } from '../lib/nav';
@@ -42,11 +42,8 @@
   };
   const cards = $derived(matchesOn(rows, day).map((r) => nightCard(r, stored(r.matchId), wide ? ws.entries[r.matchId]?.view : undefined)));
 
-  /** The standings of the divisions of the club: the place of each team in its card. */
+  /** The standings of the divisions of the club: populated by the batch club-night response and WS pushes. */
   const club = $derived(viewClub());
-  $effect(() => {
-    if (club && loaded) loadRankings(club).catch(() => {});
-  });
   const rankings = $derived((club && data.rankings[club]) || {});
   let teamInfo: ReturnType<typeof TeamPopover> | undefined = $state();
 
@@ -69,10 +66,6 @@
   const week = $derived(matchesOn(rows, day).find((r) => r.week)?.week ?? '');
   const prev = $derived(days.filter((d) => d < day).at(-1));
   const next = $derived(days.find((d) => d > day));
-
-  $effect(() => {
-    loadDay(day).catch(() => {});
-  });
 
   const go = (d: string | undefined) => d && navigate(urls.day(d));
   /** The match days of the list, each with its week. The day on screen is always in it, also without matches.

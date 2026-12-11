@@ -33,6 +33,15 @@ export interface StoredSheet {
   doc: Sheet;
 }
 
+/** One club night in a single server round-trip: stored sheets, full VTTL matches and standings. */
+export interface ClubDayView {
+  season: number;
+  day: string;
+  sheets: StoredSheet[];
+  matches: TeamMatch[];
+  rankings: Record<string, RankingEntry[]>;
+}
+
 /** The result of an upload (src/uploader.rs `Outcome`). */
 export interface UploadOutcome {
   ok: boolean;
@@ -137,6 +146,8 @@ export const api = {
   seasons: () => request<Season[]>('GET', '/api/seasons'),
   club: (season?: number) => request<ClubInfo>('GET', `/api/club${q(season)}`),
   clubMatches: (season?: number) => request<MatchList>('GET', `/api/club/matches${q(season)}`),
+  clubDay: (day: string, season?: number) =>
+    request<ClubDayView>('GET', `/api/club/day?day=${encodeURIComponent(day)}${season ? `&season=${season}` : ''}`),
   match: (matchId: string, season?: number) =>
     request<TeamMatch>('GET', `/api/match?id=${encodeURIComponent(matchId)}${season ? `&season=${season}` : ''}`),
   members: (category: number, club?: string, season?: number) => {
@@ -164,6 +175,8 @@ export const api = {
   // Public, read-only (no login): anyone with the link follows live.
   publicClubs: () => request<ClubLine[]>('GET', '/api/public/clubs'),
   publicClub: (club: string) => request<MatchList & { club: Club | null }>('GET', `/api/public/club?club=${encodeURIComponent(club)}`),
+  publicDay: (club: string, day: string) =>
+    request<ClubDayView>('GET', `/api/public/day?club=${encodeURIComponent(club)}&day=${encodeURIComponent(day)}`),
   /** The standings of the divisions of the teams of a club, by division id. */
   publicRankings: (club: string) => request<Record<string, RankingEntry[]>>('GET', `/api/public/rankings?club=${encodeURIComponent(club)}`),
   /** A division seen from a club; without `week`, the week in progress. */

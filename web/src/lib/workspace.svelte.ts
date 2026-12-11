@@ -21,10 +21,10 @@ import { session } from './session.svelte';
 import { publicClub } from './viewer.svelte';
 import { normClub } from './access';
 import { importOps, keyLabel, olderThanUpload } from './sheet/vttl';
-import { data, loadMembers, loadCategories, loadMatches, loadPublicMatches, mergeMatchRows, syncMatchRow, defaultCategory, clubName, memberKey } from './data.svelte';
+import { data, loadMembers, loadCategories, loadMatches, loadPublicMatches, mergeMatchRows, mergeRanking, mergeRankings, syncMatchRow, defaultCategory, clubName, memberKey } from './data.svelte';
 import { fromVttl } from './sheet/create';
 import { isWithdrawn } from './night';
-import type { Member, MatchRow } from './types';
+import type { Member, MatchRow, RankingEntry, TeamMatch } from './types';
 
 interface Batch {
   client: string | null;
@@ -350,6 +350,62 @@ function behindVttl(row: MatchRow, e: Entry) {
   return mine.home !== Number(m[1]) || mine.away !== Number(m[2]);
 }
 
+const clubDayInflight = new Map<string, Promise<void>>();
+
+/**
+ * Loads an entire club night in a single round-trip: stored sheets, full VTTL matches (with
+ * line-ups and game scores) and division standings for all teams playing on `day`.
+ * Replaces the old N+1 `loadDay` + `preloadDay` waterfall and never blocks on strength lists.
+ */
+export async function loadClubDay(day: string, rows: MatchRow[], season: number, c: Ctx = ctx()) {
+  const days = shownDays.get(c.key) ?? new Set<string>();
+  shownDays.set(c.key, days);
+  days.delete(day);
+  days.add(day);
+  if (days.size > MAX_SHOWN_DAYS) days.delete(days.values().next().value!);
+
+  const key = `${c.key}|${day}`;
+  const existing = clubDayInflight.get(key);
+  if (existing) return existing;
+
+  const run = (async () => {
+    try {
+      const res = await (c.pub ? api.publicDay(c.pub, day) : api.clubDay(day, season));
+      const club = c.pub ?? session.me?.account.club ?? '';
+      if (club && res.rankings) mergeRankings(club, res.rankings);
+      for (const s of res.sheets) addStored(s, c);
+
+      if (!data.categories.length) await loadCategories().catch(() => {});
+      const entries = bucket(c);
+      const rowById = new Map(rows.map((r) => [r.matchId, r]));
+      const useSeason = res.season || season;
+
+      for (const m of res.matches) {
+        syncMatchRow(c.pub, m);
+        const row = rowById.get(m.matchId);
+        if (!row || row.isBye || isWithdrawn(row) || row.isHomeForfeited || row.isAwayForfeited || !m.details) continue;
+        if (!entries[m.matchId]) {
+          try {
+            const doc = fromVttl(row, useSeason, data.categories);
+            if (!entries[m.matchId]) {
+              entries[m.matchId] = { base: doc, rev: 0, view: structuredClone(doc), pending: [], needsCreate: false, draft: true };
+            }
+          } catch {
+            continue; // unknown match system
+          }
+        }
+        applyVttlMatch(m.matchId, m, c);
+      }
+      persist();
+    } catch (e) {
+      if (!(e instanceof OfflineError)) throw e;
+    }
+  })().finally(() => clubDayInflight.delete(key));
+
+  clubDayInflight.set(key, run);
+  return run;
+}
+
 /**
  * Brings the played matches of a day onto this device in the background, three at a time, so
  * the club night shows the players and a click on a match shows it complete at once. A match
@@ -617,6 +673,11 @@ export function connect() {
       const rows = msg.rows as MatchRow[];
       mergeMatchRows(c.pub, msg.season, rows);
       for (const r of rows) importFromVttl(r.matchId, c).catch(() => {});
+    } else if (msg.type === 'ranking') {
+      const club = c.pub ?? session.me?.account.club ?? '';
+      if (club && typeof msg.divisionId === 'number' && Array.isArray(msg.ranking)) {
+        mergeRanking(club, msg.divisionId, msg.ranking as RankingEntry[]);
+      }
     } else if (msg.type === 'resync') {
       catchUpVttl(c);
       reloadDays(c);
@@ -699,14 +760,20 @@ async function doImportFromVttl(id: string, c: Ctx) {
   // browser of a member has to be open to bring them in.
   if (pub && !e.draft && normClub(s.home.clubId) === normClub(pub)) return;
   const m = pub ? await api.publicMatch(pub, s.matchId) : await api.match(s.matchId, s.season || undefined);
-  const sys = getSystem(s.matchSystemId);
-  const def = defaultCategory();
-  // Strength lists, for the position and index that VTTL does not give.
-  if (!pub) await Promise.allSettled(
-    [s.home.clubId, s.away.clubId].filter((c) => c && !isByeClub(c)).flatMap((c) => [loadMembers(c, s.playerCategory), loadMembers(c, def)]),
-  );
+  applyVttlMatch(id, m, c);
+}
+
+/**
+ * Applies an already-fetched VTTL `TeamMatch` into the workspace entry synchronously, using any
+ * cached strength lists without blocking on network calls.
+ */
+function applyVttlMatch(id: string, m: TeamMatch, c: Ctx) {
   const now = ws.stores[c.key]?.[id];
-  if (!now) return;
+  if (!now || !now.view.isOfficial) return;
+  const pub = c.pub;
+  if (pub && !now.draft && normClub(now.view.home.clubId) === normClub(pub)) return;
+  const sys = getSystem(now.view.matchSystemId);
+  const def = defaultCategory();
   // A spectator sends nothing: the VTTL data stays on top of the club's record, on this device
   // only. Compute against `base` (as the server has it now) so an old VTTL value never hides
   // a newer change of the club, and only update reactive state when the overlay actually changes.
@@ -733,6 +800,38 @@ async function doImportFromVttl(id: string, c: Ctx) {
     member: (club, n) => memberIn(club, cur.playerCategory, n) ?? memberIn(club, def, n),
     clubName,
   });
+  if (ops.length) change(id, ops, 'vttl', c);
+}
+
+/**
+ * Lazily loads the strength lists for a sheet's home and away clubs (only when needed for
+ * printing the official paper sheet) and backfills any missing strength-list `position`/`index`.
+ */
+export async function ensureSheetMembers(id: string, c: Ctx = ctx()) {
+  if (c.pub) return;
+  const e = ws.stores[c.key]?.[id];
+  if (!e) return;
+  const s = e.view;
+  const def = defaultCategory();
+  const clubs = [s.home.clubId, s.away.clubId].filter((cl) => cl && !isByeClub(cl));
+  if (!clubs.length) return;
+  await Promise.allSettled(clubs.flatMap((cl) => [loadMembers(cl, s.playerCategory), loadMembers(cl, def)]));
+  const now = ws.stores[c.key]?.[id];
+  if (!now) return;
+  const cur = now.view;
+  const ops: Op[] = [];
+  for (const side of ['home', 'away'] as const) {
+    const cl = cur[side].clubId;
+    if (!cl || isByeClub(cl)) continue;
+    cur[side].players.forEach((p, i) => {
+      const cn = Number(p?.computerNumber);
+      if (!cn || (p.position && p.index)) return;
+      const mem = memberIn(cl, cur.playerCategory, cn) ?? memberIn(cl, def, cn);
+      if (!mem) return;
+      if (!p.position) ops.push({ p: [side, 'players', i, 'position'], v: String(mem.position) });
+      if (!p.index) ops.push({ p: [side, 'players', i, 'index'], v: String(mem.rankingIndex) });
+    });
+  }
   if (ops.length) change(id, ops, 'vttl', c);
 }
 

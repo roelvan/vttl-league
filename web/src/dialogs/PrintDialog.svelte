@@ -3,13 +3,16 @@
   import Dialog from './Dialog.svelte';
   import PrintSheet from '../components/print/PrintSheet.svelte';
   import RefereeSlips from '../components/print/RefereeSlips.svelte';
-  import { ws } from '../lib/workspace.svelte';
+  import { ws, ensureSheetMembers } from '../lib/workspace.svelte';
   import { SLIP_LAYOUTS, type PrintJob, type SlipLayout } from '../lib/sheet/print';
   import { validateSheet } from '../lib/validation';
 
   let { id, what, onclose, onprint }: { id: string; what: 'sheet' | 'slips'; onclose: () => void; onprint: (job: PrintJob) => void } = $props();
 
   const sheet = $derived(ws.entries[id]?.view);
+  $effect(() => {
+    if (what === 'sheet' && id) ensureSheetMembers(id).catch(() => {});
+  });
   const errors = $derived(sheet && what === 'sheet' ? validateSheet(sheet) : []);
   let confirmErrors = $state(false);
   // Always start with one page per table.
